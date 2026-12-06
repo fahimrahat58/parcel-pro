@@ -1,0 +1,56 @@
+import { Router } from "express";
+import { requireAuth, requireCustomer } from "../../middlewares/auth";
+import { createCsrfProtection } from "../../middlewares/csrf";
+import { requireTrustedOrigin } from "../../middlewares/origin";
+import { authRateLimiter } from "../../middlewares/rate-limit";
+import { validateRequest } from "../../middlewares/validate-request";
+import { asyncHandler } from "../../utils/asyncHandler";
+import { login, logout, logoutAll, me, refresh, register } from "./auth.controller";
+import { loginSchema, registerSchema } from "./auth.validation";
+
+export const authRouter = Router();
+
+const csrfProtection = createCsrfProtection({ allowMissingRefreshCookie: true });
+
+authRouter.post(
+  "/register",
+  authRateLimiter,
+  validateRequest({ body: registerSchema }),
+  asyncHandler(register),
+);
+
+authRouter.post(
+  "/login",
+  authRateLimiter,
+  validateRequest({ body: loginSchema }),
+  asyncHandler(login),
+);
+
+authRouter.post(
+  "/refresh",
+  authRateLimiter,
+  requireTrustedOrigin,
+  csrfProtection,
+  asyncHandler(refresh),
+);
+
+authRouter.post(
+  "/logout",
+  requireTrustedOrigin,
+  csrfProtection,
+  asyncHandler(logout),
+);
+
+authRouter.post(
+  "/logout-all",
+  requireAuth,
+  requireCustomer,
+  asyncHandler(logoutAll),
+);
+
+authRouter.get(
+  "/me",
+  requireAuth,
+  requireCustomer,
+  asyncHandler(me),
+);

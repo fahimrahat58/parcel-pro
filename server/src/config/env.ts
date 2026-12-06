@@ -1,0 +1,83 @@
+﻿import "dotenv/config";
+import { z } from "zod";
+
+const emptyToUndefined = (value: unknown) => {
+  if (typeof value === "string" && value.trim() === "") {
+    return undefined;
+  }
+  return value;
+};
+
+const booleanFromEnv = z.preprocess((value) => {
+  if (typeof value === "boolean") return value;
+  if (typeof value === "string") {
+    const normalized = value.trim().toLowerCase();
+    if (["true", "1", "yes", "on"].includes(normalized)) return true;
+    if (["false", "0", "no", "off"].includes(normalized)) return false;
+  }
+  return value;
+}, z.boolean());
+
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
+  PORT: z.coerce.number().int().positive().default(5000),
+  MONGO_URI: z.string().trim().min(1, "MONGO_URI is required"),
+  CORS_ORIGIN: z.string().trim().min(1, "CORS_ORIGIN is required"),
+  APP_NAME: z.preprocess(emptyToUndefined, z.string().trim().min(1).default("ParcelPro API")),
+
+  // Auth / session
+  JWT_ACCESS_SECRET: z.string().trim().min(32, "JWT_ACCESS_SECRET must be at least 32 characters"),
+  JWT_ACCESS_EXPIRES_IN: z.preprocess(emptyToUndefined, z.string().trim().min(1).default("15m")),
+  REFRESH_TOKEN_EXPIRES_DAYS: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().default(7)),
+  REFRESH_TOKEN_COOKIE_NAME: z.preprocess(emptyToUndefined, z.string().trim().min(1).default("pp_refresh")),
+  CSRF_COOKIE_NAME: z.preprocess(emptyToUndefined, z.string().trim().min(1).default("pp_csrf")),
+  COOKIE_SECURE: booleanFromEnv.default(false),
+  COOKIE_SAME_SITE: z.preprocess(emptyToUndefined, z.enum(["strict", "lax", "none"]).default("strict")),
+  COOKIE_DOMAIN: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
+  TRUST_PROXY: booleanFromEnv.default(false),
+
+  // Password reset
+  PASSWORD_RESET_TOKEN_EXPIRES_MINUTES: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().positive().default(30),
+  ),
+  PASSWORD_RESET_URL_BASE: z.string().trim().url("PASSWORD_RESET_URL_BASE must be a valid URL"),
+
+  // Google OAuth
+  GOOGLE_CLIENT_ID: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
+  GOOGLE_CLIENT_SECRET: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
+  GOOGLE_OAUTH_REDIRECT_URI: z.preprocess(emptyToUndefined, z.string().trim().url().optional()),
+
+  // Bootstrap/admin provisioning (one-time seed command)
+  ADMIN_BOOTSTRAP_EMAIL: z.preprocess(emptyToUndefined, z.string().trim().email().optional()),
+  ADMIN_BOOTSTRAP_PASSWORD: z.preprocess(emptyToUndefined, z.string().min(8).optional()),
+
+  // SMTP (mailer abstraction; optional until configured)
+  SMTP_HOST: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
+  SMTP_PORT: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().optional()),
+  SMTP_SECURE: booleanFromEnv.default(false),
+  SMTP_USER: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
+  SMTP_PASS: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
+  SMTP_FROM: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
+
+  // Rate limiting
+  RATE_LIMIT_WINDOW_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().default(900000)),
+  RATE_LIMIT_MAX: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().default(100)),
+  AUTH_RATE_LIMIT_WINDOW_MS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().positive().default(900000),
+  ),
+  AUTH_RATE_LIMIT_MAX: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().default(10)),
+});
+
+const parsed = envSchema.safeParse(process.env);
+
+if (!parsed.success) {
+  const issues = parsed.error.issues
+    .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
+    .join("; ");
+  throw new Error(`Invalid environment configuration: ${issues}`);
+}
+
+export const env = parsed.data;
+export type Env = typeof env;
