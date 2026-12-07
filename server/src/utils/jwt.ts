@@ -6,6 +6,7 @@ export interface AccessTokenClaims {
   sub: string;
   role: UserRole;
   tokenVersion: number;
+  sid: string;
   type: "access";
 }
 
@@ -13,6 +14,7 @@ export interface SignAccessTokenInput {
   userId: string;
   role: UserRole;
   tokenVersion: number;
+  sessionId: string;
 }
 
 const ACCESS_TOKEN_TYPE = "access";
@@ -24,6 +26,7 @@ export const signAccessToken = (input: SignAccessTokenInput): string => {
     sub: input.userId,
     role: input.role,
     tokenVersion: input.tokenVersion,
+    sid: input.sessionId,
     type: ACCESS_TOKEN_TYPE,
   };
 
@@ -52,7 +55,9 @@ export const verifyAccessToken = (token: string): AccessTokenClaims => {
     !isUserRole(payload.role) ||
     typeof payload.tokenVersion !== "number" ||
     !Number.isInteger(payload.tokenVersion) ||
-    payload.tokenVersion < 0
+    payload.tokenVersion < 0 ||
+    typeof payload.sid !== "string" ||
+    !payload.sid
   ) {
     throw new Error("Invalid access token payload");
   }
@@ -61,6 +66,7 @@ export const verifyAccessToken = (token: string): AccessTokenClaims => {
     sub: payload.sub,
     role: payload.role,
     tokenVersion: payload.tokenVersion,
+    sid: payload.sid,
     type: ACCESS_TOKEN_TYPE,
   };
 };

@@ -180,6 +180,43 @@
         },
       },
     },
+    "/auth/staff/login": {
+      post: {
+        tags: ["Auth"],
+        summary: "Authenticate an admin or operator",
+        description:
+          "Staff (admin/operator) login. Generic invalid-credential errors do not reveal account existence. Operator login is fail-closed until the real Branch module exists and validates the assigned branch exists and is active (a non-empty branchId is not sufficient). Sets HttpOnly refresh cookie and CSRF cookie; returns access token + safe user profile.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/LoginRequest" },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "Login successful",
+            headers: {
+              "Set-Cookie": {
+                description: "Sets HttpOnly refresh cookie and readable CSRF cookie.",
+                schema: { type: "string" },
+              },
+            },
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/AuthSuccessResponse" },
+              },
+            },
+          },
+          "400": { description: "Validation error", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Invalid credentials (generic)", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Account not active or operator branch validation unavailable", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "429": { description: "Rate limited", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "503": { description: "DB/transactions unavailable", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+        },
+      },
+    },
     "/auth/refresh": {
       post: {
         tags: ["Auth"],
@@ -301,7 +338,7 @@
             },
           },
           "403": {
-            description: "Inactive account or non-customer account",
+            description: "Inactive account or CSRF/Origin rejected",
             content: {
               "application/json": {
                 schema: { $ref: "#/components/schemas/ErrorResponse" },
@@ -322,13 +359,13 @@
     "/auth/me": {
       get: {
         tags: ["Auth"],
-        summary: "Get the current customer profile",
+        summary: "Get the current authenticated user profile",
         description:
-          "Returns only safe customer profile fields. Password hash, Google identity, refresh/CSRF hashes, token version, branch metadata, and other internal security fields are never exposed.",
+          "Returns only safe profile fields for the authenticated active user (customer/admin/operator). Password hash, Google identity internals, refresh/CSRF hashes, tokenVersion, lockout, and other internal security fields are never exposed.",
         security: [{ bearerAuth: [] }],
         responses: {
           "200": {
-            description: "Current customer profile",
+            description: "Current user profile",
             content: {
               "application/json": {
                 schema: { $ref: "#/components/schemas/CurrentUserResponse" },
@@ -344,7 +381,7 @@
             },
           },
           "403": {
-            description: "Inactive account or non-customer account",
+            description: "Inactive account",
             content: {
               "application/json": {
                 schema: { $ref: "#/components/schemas/ErrorResponse" },
@@ -482,7 +519,7 @@
               accessToken: { type: "string", description: "Short-lived JWT access token" },
               tokenType: { type: "string", example: "Bearer" },
               expiresInSeconds: { type: "integer", example: 900 },
-              user: { $ref: "#/components/schemas/CustomerProfile" },
+              user: { $ref: "#/components/schemas/UserProfile" },
             },
             required: ["accessToken", "tokenType", "expiresInSeconds", "user"],
           },
@@ -497,7 +534,7 @@
           data: {
             type: "object",
             properties: {
-              user: { $ref: "#/components/schemas/CustomerProfile" },
+              user: { $ref: "#/components/schemas/UserProfile" },
             },
             required: ["user"],
           },

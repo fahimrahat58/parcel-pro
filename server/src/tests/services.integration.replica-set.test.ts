@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+﻿import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mongoose from "mongoose";
 
 /**
@@ -161,9 +161,15 @@ describeReplica("P3-C concurrency (real MongoDB replica set)", () => {
       const created = await sessionService.createSession({ userId: user._id });
       const token = created.tokens.refreshToken;
 
+      const validateUser = async ({ userId }: { userId: import("mongoose").Types.ObjectId }) => {
+        const { userService } = await import("../modules/users/user.service");
+        const u = await userService.findById(userId);
+        if (!u || u.status !== "active") return { ok: false as const, reason: "account_missing" };
+        return { ok: true as const, user: u };
+      };
       const results = await Promise.allSettled([
-        sessionService.rotateSession({ refreshToken: token }),
-        sessionService.rotateSession({ refreshToken: token }),
+        sessionService.rotateSession({ refreshToken: token, validateUser }),
+        sessionService.rotateSession({ refreshToken: token, validateUser }),
       ]);
 
       const successes = results.filter((r) => r.status === "fulfilled");
@@ -216,8 +222,14 @@ describeReplica("P3-C concurrency (real MongoDB replica set)", () => {
       const created = await sessionService.createSession({ userId: user._id });
       const familyId = created.tokens.tokenFamilyId;
 
+      const validateUser = async ({ userId }: { userId: import("mongoose").Types.ObjectId }) => {
+        const { userService } = await import("../modules/users/user.service");
+        const u = await userService.findById(userId);
+        if (!u || u.status !== "active") return { ok: false as const, reason: "account_missing" };
+        return { ok: true as const, user: u };
+      };
       await Promise.allSettled([
-        sessionService.rotateSession({ refreshToken: created.tokens.refreshToken }),
+        sessionService.rotateSession({ refreshToken: created.tokens.refreshToken, validateUser }),
         sessionService.revokeFamily(familyId, "reuse_detected"),
       ]);
 
@@ -258,12 +270,18 @@ describeReplica("P3-C concurrency (real MongoDB replica set)", () => {
       const oldToken = created.tokens.refreshToken;
 
       // Legitimate rotation first; oldToken is now a rotated (replayed) token.
-      const rotated = await sessionService.rotateSession({ refreshToken: oldToken });
+      const validateUser = async ({ userId }: { userId: import("mongoose").Types.ObjectId }) => {
+        const { userService } = await import("../modules/users/user.service");
+        const u = await userService.findById(userId);
+        if (!u || u.status !== "active") return { ok: false as const, reason: "account_missing" };
+        return { ok: true as const, user: u };
+      };
+      const rotated = await sessionService.rotateSession({ refreshToken: oldToken, validateUser });
       const currentToken = rotated.tokens.refreshToken;
 
       const results = await Promise.allSettled([
-        sessionService.rotateSession({ refreshToken: oldToken }),
-        sessionService.rotateSession({ refreshToken: currentToken }),
+        sessionService.rotateSession({ refreshToken: oldToken, validateUser }),
+        sessionService.rotateSession({ refreshToken: currentToken, validateUser }),
       ]);
 
       // The replay must always be rejected.
@@ -322,7 +340,7 @@ describeReplica("P3-C concurrency (real MongoDB replica set)", () => {
       const rejected = results.filter((r) => r.status === "rejected");
       expect(rejected.length).toBeGreaterThanOrEqual(1);
       expect(rejected[0]).toMatchObject({
-        reason: expect.objectContaining({ code: "LAST_ACTIVE_ADMIN_PROTECTED" }),
+        reason: expect.objectContaining({ code: "LAST_ACTIVE_ADMIN" }),
       });
 
       await User.deleteMany({ _id: { $in: [adminA._id, adminB._id] } });
@@ -376,3 +394,4 @@ describeReplica("P3-C concurrency (real MongoDB replica set)", () => {
     30_000,
   );
 });
+

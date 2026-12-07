@@ -14,8 +14,8 @@ import {
   AUTH_AUDIT_ACTIONS,
   INVALID_CREDENTIALS_MESSAGE,
 } from "./auth.constant";
-import { toCustomerProfile, type CustomerProfile } from "./auth.serializer";
-import type { LoginInput, RegisterInput } from "./auth.validation";
+import { toAuthUserProfile, toCustomerProfile, type AuthUserProfile, type CustomerProfile } from "./auth.serializer";
+import type { LoginInput, RegisterInput, StaffLoginInput } from "./auth.validation";
 
 export interface AuthRequestContext {
   ip?: string;
@@ -25,7 +25,7 @@ export interface AuthRequestContext {
 export interface AuthTokensResult {
   accessToken: string;
   expiresInSeconds: number;
-  user: CustomerProfile;
+  user: AuthUserProfile;
   refreshToken: string;
   csrfToken: string;
 }
@@ -141,6 +141,7 @@ export class AuthService {
       userId: String(authenticatedUser._id),
       role: authenticatedUser.role,
       tokenVersion: authenticatedUser.tokenVersion,
+      sessionId: String(created.session._id),
     });
 
     await auditLogService.create({
@@ -157,6 +158,97 @@ export class AuthService {
       accessToken,
       expiresInSeconds: getAccessTokenExpiresInSeconds(),
       user: toCustomerProfile(authenticatedUser),
+      refreshToken: created.tokens.refreshToken,
+      csrfToken: created.tokens.csrfToken,
+    };
+  }
+
+  async staffLogin(input: StaffLoginInput, context: AuthRequestContext): Promise<AuthTokensResult> {
+    const email = input.email;
+    const user = await userService.findByEmailForAuth(email);
+
+    // Generic invalid-credential response to avoid account enumeration.
+    if (!user) {
+      await this.auditStaffLoginFailure(undefined, "user_not_found", context);
+      throw invalidCredentials();
+    }
+
+    // Only admin/operator may use staff authentication.
+    if (user.role !== "admin" && user.role !== "operator") {
+      await this.auditStaffLoginFailure(user._id, "disallowed_role", context);
+      throw invalidCredentials();
+    }
+
+    // Operator login is fail-closed until the real Branch module exists and can
+    // validate that the assigned branch exists and is active. A non-empty branchId
+    // is NOT sufficient. No fake Branch model/service/allow-list is created.
+    if (user.role === "operator") {
+      if (!user.branchId) {
+        await this.auditStaffLoginFailure(user._id, "operator_branch_missing", context);
+      } else {
+        await this.auditStaffLoginFailure(user._id, "operator_branch_validation_unavailable", context);
+      }
+      throw new AppError(
+        "Operator authentication is unavailable until branch assignment is validated",
+        HTTP_STATUS.FORBIDDEN,
+        { code: "OPERATOR_BRANCH_VALIDATION_UNAVAILABLE" },
+      );
+    }
+
+    if (user.status !== "active") {
+      // Do not create a session for suspended/deactivated accounts.
+      await this.auditStaffLoginFailure(user._id, `status_${user.status}`, context);
+      throw accountNotActive();
+    }
+
+    if (user.lockUntil && user.lockUntil.getTime() > Date.now()) {
+      await this.auditStaffLoginFailure(user._id, "account_locked", context);
+      throw invalidCredentials();
+    }
+
+    if (!user.passwordHash) {
+      await this.auditStaffLoginFailure(user._id, "missing_password_hash", context);
+      throw invalidCredentials();
+    }
+
+    const passwordOk = await verifyPassword(user.passwordHash, input.password);
+    if (!passwordOk) {
+      await userService.recordFailedLoginAttempt(user._id);
+      await this.auditStaffLoginFailure(user._id, "bad_password", context);
+      throw invalidCredentials();
+    }
+
+    const authenticatedUser = await userService.recordSuccessfulLogin(user._id);
+
+    const created = await sessionService.createSession({
+      userId: authenticatedUser._id,
+      ...buildAuthContext(context),
+    });
+
+    // Access token carries the real session id (sid) so protected requests can
+    // be bound to a server-side session record (P3-D session binding).
+    const accessToken = signAccessToken({
+      userId: String(authenticatedUser._id),
+      role: authenticatedUser.role,
+      tokenVersion: authenticatedUser.tokenVersion,
+      sessionId: String(created.session._id),
+    });
+
+    await auditLogService.create({
+      action: AUTH_AUDIT_ACTIONS.staffLogin,
+      actorUserId: authenticatedUser._id,
+      actorRole: authenticatedUser.role,
+      entityType: "auth",
+      entityId: authenticatedUser._id,
+      summary: "Staff login succeeded",
+      metadata: { role: authenticatedUser.role },
+      ...buildAuthContext(context),
+    });
+
+    return {
+      accessToken,
+      expiresInSeconds: getAccessTokenExpiresInSeconds(),
+      user: toAuthUserProfile(authenticatedUser),
       refreshToken: created.tokens.refreshToken,
       csrfToken: created.tokens.csrfToken,
     };
@@ -181,6 +273,32 @@ export class AuthService {
     try {
       rotated = await sessionService.rotateSession({
         refreshToken,
+        // Validate user INSIDE the rotation transaction (after claim + user lock).
+        // Mandatory: rejects missing/suspended/deactivated/role-changed users so a
+        // concurrent status/role change cannot produce a usable replacement.
+        validateUser: async ({ userId, session }) => {
+          const user = await userService.findById(userId, { session });
+          if (!user) {
+            return { ok: false as const, reason: "account_missing" };
+          }
+          if (user.status === "suspended") return { ok: false as const, reason: "suspended" };
+          if (user.status === "deactivated") return { ok: false as const, reason: "deactivated" };
+          if (user.status !== "active") return { ok: false as const, reason: "account_missing" };
+
+          // Role must be a currently supported, active canonical role.
+          if (user.role !== "customer" && user.role !== "admin" && user.role !== "operator") {
+            return { ok: false as const, reason: "account_missing" };
+          }
+
+          // Operator refresh remains fail-closed until the real Branch module exists
+          // and can validate that the assigned branch exists and is active.
+          // A non-empty branchId alone is NOT sufficient.
+          if (user.role === "operator") {
+            return { ok: false as const, reason: "account_missing" };
+          }
+
+          return { ok: true as const, user };
+        },
         ...buildAuthContext(context),
       });
     } catch (error) {
@@ -196,39 +314,20 @@ export class AuthService {
       throw error;
     }
 
-    const user = await userService.findById(rotated.session.userId);
-    if (!user || user.role !== "customer" || user.status !== "active") {
-      const reason =
-        user?.status === "suspended" ? "suspended" : user?.status === "deactivated" ? "deactivated" : "admin_action";
-      // Rotation already committed; revoke the whole family so the replacement
-      // can never be used. Caller receives an error, never the new tokens.
-      await sessionService.revokeFamily(rotated.tokens.tokenFamilyId, reason);
-
-      await auditLogService.create({
-        action: AUTH_AUDIT_ACTIONS.refreshFailed,
-        ...(user ? { actorUserId: user._id, actorRole: user.role } : {}),
-        entityType: "auth",
-        entityId: user ? String(user._id) : String(rotated.session.userId),
-        summary: "Session refresh rejected after rotation",
-        metadata: { reason: user ? `account_${user.status}` : "account_missing" },
-        ...buildAuthContext(context),
-      });
-
-      throw user ? accountNotActive() : invalidCredentials();
-    }
-
+    // rotated.user was validated inside the transaction as an active allowed role.
     const accessToken = signAccessToken({
-      userId: String(user._id),
-      role: user.role,
-      tokenVersion: user.tokenVersion,
+      userId: String(rotated.user._id),
+      role: rotated.user.role,
+      tokenVersion: rotated.user.tokenVersion,
+      sessionId: String(rotated.session._id),
     });
 
     await auditLogService.create({
       action: AUTH_AUDIT_ACTIONS.refresh,
-      actorUserId: user._id,
-      actorRole: user.role,
+      actorUserId: rotated.user._id,
+      actorRole: rotated.user.role,
       entityType: "auth",
-      entityId: user._id,
+      entityId: rotated.user._id,
       summary: "Session rotated",
       ...buildAuthContext(context),
     });
@@ -236,7 +335,7 @@ export class AuthService {
     return {
       accessToken,
       expiresInSeconds: getAccessTokenExpiresInSeconds(),
-      user: toCustomerProfile(user),
+      user: toAuthUserProfile(rotated.user),
       refreshToken: rotated.tokens.refreshToken,
       csrfToken: rotated.tokens.csrfToken,
     };
@@ -286,13 +385,13 @@ export class AuthService {
       actorUserId: userId,
       entityType: "auth",
       entityId: userId,
-      summary: "Customer logged out of all sessions",
+      summary: "User logged out of all sessions",
       ...buildAuthContext(context),
     });
   }
 
-  async me(user: SafeUserRecord): Promise<CustomerProfile> {
-    return toCustomerProfile(user);
+  async me(user: SafeUserRecord): Promise<AuthUserProfile> {
+    return toAuthUserProfile(user);
   }
 
   private async auditLoginFailure(
@@ -306,6 +405,22 @@ export class AuthService {
       entityType: "auth",
       entityId: userId ? userId.toString() : "unknown",
       summary: "Customer login failed",
+      metadata: { reason },
+      ...buildAuthContext(context),
+    });
+  }
+
+  private async auditStaffLoginFailure(
+    userId: { toString(): string } | undefined,
+    reason: string,
+    context: AuthRequestContext,
+  ): Promise<void> {
+    await auditLogService.create({
+      action: AUTH_AUDIT_ACTIONS.staffLoginFailed,
+      ...(userId ? { actorUserId: userId.toString() } : {}),
+      entityType: "auth",
+      entityId: userId ? userId.toString() : "unknown",
+      summary: "Staff login failed",
       metadata: { reason },
       ...buildAuthContext(context),
     });

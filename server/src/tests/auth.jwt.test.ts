@@ -27,13 +27,14 @@ beforeAll(() => {
   setBaseEnv();
 });
 
-describe("P3-D access tokens", () => {
-  it("signs and verifies a short-lived access token with the expected claims", async () => {
+describe("P3-D access tokens (session-bound)", () => {
+  it("signs and verifies a short-lived access token with the expected claims including sid", async () => {
     const { signAccessToken, verifyAccessToken, getAccessTokenExpiresInSeconds } = await import("../utils/jwt");
     const token = signAccessToken({
       userId: "65f1f2f3f4f5f6f7f8f9f0a1",
       role: "customer",
       tokenVersion: 3,
+      sessionId: "65f1f2f3f4f5f6f7f8f9f0b2",
     });
 
     const claims = verifyAccessToken(token);
@@ -41,12 +42,13 @@ describe("P3-D access tokens", () => {
       sub: "65f1f2f3f4f5f6f7f8f9f0a1",
       role: "customer",
       tokenVersion: 3,
+      sid: "65f1f2f3f4f5f6f7f8f9f0b2",
       type: "access",
     });
     expect(getAccessTokenExpiresInSeconds()).toBe(15 * 60);
   });
 
-  it("rejects tampered, wrong-secret, expired, and wrong-type tokens", async () => {
+  it("rejects tampered, wrong-secret, expired, wrong-type, and missing/malformed sid tokens", async () => {
     const { env } = await import("../config");
     const { signAccessToken, verifyAccessToken } = await import("../utils/jwt");
 
@@ -54,29 +56,51 @@ describe("P3-D access tokens", () => {
       userId: "65f1f2f3f4f5f6f7f8f9f0a1",
       role: "customer",
       tokenVersion: 0,
+      sessionId: "65f1f2f3f4f5f6f7f8f9f0b2",
     });
 
     expect(() => verifyAccessToken(`${token}tampered`)).toThrow();
 
     const wrongSecret = jwt.sign(
-      { sub: "65f1f2f3f4f5f6f7f8f9f0a1", role: "customer", tokenVersion: 0, type: "access" },
+      { sub: "65f1f2f3f4f5f6f7f8f9f0a1", role: "customer", tokenVersion: 0, sid: "65f1f2f3f4f5f6f7f8f9f0b2", type: "access" },
       "a-different-secret-that-is-at-least-32-characters",
       { algorithm: "HS256", expiresIn: "15m" },
     );
     expect(() => verifyAccessToken(wrongSecret)).toThrow();
 
     const expired = jwt.sign(
-      { sub: "65f1f2f3f4f5f6f7f8f9f0a1", role: "customer", tokenVersion: 0, type: "access" },
+      { sub: "65f1f2f3f4f5f6f7f8f9f0a1", role: "customer", tokenVersion: 0, sid: "65f1f2f3f4f5f6f7f8f9f0b2", type: "access" },
       env.JWT_ACCESS_SECRET,
       { algorithm: "HS256", expiresIn: -1 },
     );
     expect(() => verifyAccessToken(expired)).toThrow();
 
     const wrongType = jwt.sign(
-      { sub: "65f1f2f3f4f5f6f7f8f9f0a1", role: "customer", tokenVersion: 0, type: "refresh" },
+      { sub: "65f1f2f3f4f5f6f7f8f9f0a1", role: "customer", tokenVersion: 0, sid: "65f1f2f3f4f5f6f7f8f9f0b2", type: "refresh" },
       env.JWT_ACCESS_SECRET,
       { algorithm: "HS256", expiresIn: "15m" },
     );
     expect(() => verifyAccessToken(wrongType)).toThrow();
+
+    const missingSid = jwt.sign(
+      { sub: "65f1f2f3f4f5f6f7f8f9f0a1", role: "customer", tokenVersion: 0, type: "access" },
+      env.JWT_ACCESS_SECRET,
+      { algorithm: "HS256", expiresIn: "15m" },
+    );
+    expect(() => verifyAccessToken(missingSid)).toThrow();
+
+    const emptySid = jwt.sign(
+      { sub: "65f1f2f3f4f5f6f7f8f9f0a1", role: "customer", tokenVersion: 0, sid: "", type: "access" },
+      env.JWT_ACCESS_SECRET,
+      { algorithm: "HS256", expiresIn: "15m" },
+    );
+    expect(() => verifyAccessToken(emptySid)).toThrow();
+
+    const nonStringSid = jwt.sign(
+      { sub: "65f1f2f3f4f5f6f7f8f9f0a1", role: "customer", tokenVersion: 0, sid: 123, type: "access" },
+      env.JWT_ACCESS_SECRET,
+      { algorithm: "HS256", expiresIn: "15m" },
+    );
+    expect(() => verifyAccessToken(nonStringSid)).toThrow();
   });
 });

@@ -137,45 +137,49 @@ describe("UserService (P3-C)", () => {
     vi.spyOn(SystemLock, "findOneAndUpdate").mockReturnValue({
       exec: vi.fn().mockResolvedValue({ key: "admin-status-change", version: 1 }),
     } as never);
-    vi.spyOn(User, "findById").mockReturnValue({
+    vi.spyOn(SystemLock, "findOne").mockReturnValue({
       select: vi.fn().mockReturnValue({
-        session: vi.fn().mockReturnValue({
-          lean: vi.fn().mockReturnValue({
-            exec: vi.fn().mockResolvedValue({ _id: id, role: "admin", status: "active" }),
-          }),
+        lean: vi.fn().mockReturnValue({
+          session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({ _id: "x" }) }),
         }),
       }),
     } as never);
+    vi.spyOn(User, "findById").mockReturnValue({
+      session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({ _id: id, role: "admin", status: "active" }) }),
+    } as never);
     vi.spyOn(User, "countDocuments").mockReturnValue({
-      session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue(0) }),
+      session: vi.fn().mockReturnValue(0),
     } as never);
     const updateSpy = vi.spyOn(User, "findByIdAndUpdate");
 
     await expect(userService.updateAccountStatus(id, "suspended")).rejects.toMatchObject({
-      code: "LAST_ACTIVE_ADMIN_PROTECTED",
+      code: "LAST_ACTIVE_ADMIN",
       statusCode: 409,
     });
     expect(updateSpy).not.toHaveBeenCalled();
   });
 
-  it("updateAccountStatus bumps tokenVersion for security-sensitive status changes", async () => {
+  it("updateAccountStatus bumps tokenVersion and revokes sessions/families for security-sensitive status changes", async () => {
     mockTx();
     const { User } = await import("../modules/users/user.model");
     const { SystemLock } = await import("../modules/system/system-lock.model");
+    const { SessionFamily } = await import("../modules/sessions/session-family.model");
+    const { AuthSession } = await import("../modules/sessions/session.model");
     const { userService } = await import("../modules/users/user.service");
     const id = new Types.ObjectId();
 
     vi.spyOn(SystemLock, "findOneAndUpdate").mockReturnValue({
-      exec: vi.fn().mockResolvedValue({ key: "admin-status-change", version: 1 }),
+      exec: vi.fn().mockResolvedValue({ key: "lock", version: 1 }),
     } as never);
-    vi.spyOn(User, "findById").mockReturnValue({
+    vi.spyOn(SystemLock, "findOne").mockReturnValue({
       select: vi.fn().mockReturnValue({
-        session: vi.fn().mockReturnValue({
-          lean: vi.fn().mockReturnValue({
-            exec: vi.fn().mockResolvedValue({ _id: id, role: "customer", status: "active" }),
-          }),
+        lean: vi.fn().mockReturnValue({
+          session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({ _id: "x" }) }),
         }),
       }),
+    } as never);
+    vi.spyOn(User, "findById").mockReturnValue({
+      session: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({ _id: id, role: "customer", status: "active" }) }),
     } as never);
     vi.spyOn(User, "findByIdAndUpdate").mockReturnValue({
       select: vi.fn().mockReturnValue({
@@ -184,6 +188,8 @@ describe("UserService (P3-C)", () => {
         }),
       }),
     } as never);
+    const fam = vi.spyOn(SessionFamily, "updateMany").mockReturnValue({ exec: vi.fn().mockResolvedValue({ modifiedCount: 1 }) } as never);
+    const sess = vi.spyOn(AuthSession, "updateMany").mockReturnValue({ exec: vi.fn().mockResolvedValue({ modifiedCount: 1 }) } as never);
 
     await userService.updateAccountStatus(id, "suspended");
 
@@ -193,5 +199,7 @@ describe("UserService (P3-C)", () => {
     };
     expect(updateArg.$inc?.tokenVersion).toBe(1);
     expect(updateArg.$set?.status).toBe("suspended");
+    expect(fam).toHaveBeenCalled();
+    expect(sess).toHaveBeenCalled();
   });
 });

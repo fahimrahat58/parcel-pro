@@ -6,9 +6,11 @@ import { assertValidObjectId } from "../../utils/object-id";
 import { normalizeEmail } from "../../utils/security";
 import { runInTransaction } from "../../utils/mongo-transaction";
 import { SystemLock } from "../system/system-lock.model";
+import { SessionFamily } from "../sessions/session-family.model";
+import { AuthSession } from "../sessions/session.model";
 import { User } from "./user.model";
 import type { IUser, UserDocument } from "./user.interface";
-import type { UserRole, UserStatus } from "./user.constant";
+import type { UserStatus } from "./user.constant";
 
 const SAFE_USER_PROJECTION =
   "_id name email phone role status branchId authProviders isEmailVerified mustChangePassword lastLoginAt createdAt updatedAt tokenVersion";
@@ -200,41 +202,54 @@ export class UserService {
     await ensureAdminStatusLock();
 
     const updated = await runInTransaction(async (session: ClientSession) => {
-      // Acquire the shared coordination lock inside the transaction. Concurrent
-      // status changes write this same document and therefore conflict/retry,
-      // so the active-admin count below always reflects the other's commit.
+      // Acquire the shared coordination lock inside the transaction so any
+      // concurrent status change on another admin must serialize (write-conflict)
+      // and retry against the committed state, not the pre-transaction snapshot.
       const lock = await SystemLock.findOneAndUpdate(
         { key: ADMIN_STATUS_LOCK_KEY },
         { $inc: { version: 1 } },
         { new: true, session },
       ).exec();
       if (!lock) {
-        throw new AppError(
-          "Admin status coordination lock unavailable; refusing unsafe status change",
-          HTTP_STATUS.SERVICE_UNAVAILABLE,
-          { code: "ADMIN_STATUS_LOCK_UNAVAILABLE" },
-        );
+        throw new AppError("Admin status lock is not initialized", HTTP_STATUS.SERVICE_UNAVAILABLE, {
+          code: "ADMIN_STATUS_LOCK_MISSING",
+        });
       }
 
-      const existing = await User.findById(userId)
-        .select("_id role status")
-        .session(session)
-        .lean<{ _id: Types.ObjectId; role: UserRole; status: UserStatus }>()
-        .exec();
-      if (!existing) throw this.notFound();
+      // Serialize against in-flight refresh rotation for this same user.
+      // Refresh acquires the same per-user lock inside its transaction, so
+      // suspension/deactivation and refresh cannot both commit a usable state.
+      const userLockKey = `user-auth-state:${String(userId)}`;
+      const existingLock = await SystemLock.findOne({ key: userLockKey }).select("_id").lean().session(session).exec();
+      if (!existingLock) {
+        try {
+          await SystemLock.updateOne({ key: userLockKey }, { $setOnInsert: { key: userLockKey, version: 0 } }, { upsert: true, session }).exec();
+        } catch (error) {
+          if ((error as { code?: number }).code !== 11000) throw error;
+        }
+      }
+      const userLock = await SystemLock.findOneAndUpdate(
+        { key: userLockKey },
+        { $inc: { version: 1 } },
+        { new: true, session },
+      ).exec();
+      if (!userLock) {
+        throw new AppError("Account state lock missing", HTTP_STATUS.SERVICE_UNAVAILABLE, { code: "AUTH_STATE_LOCK_MISSING" });
+      }
 
-      // Preserve last-active-admin protection for future status-changing workflows.
+      const existing = await User.findById(userId).session(session).exec();
+      if (!existing) return null;
+
       if (existing.role === "admin" && existing.status === "active" && status !== "active") {
         const otherActiveAdmins = await User.countDocuments({
           _id: { $ne: userId },
           role: "admin",
           status: "active",
-        })
-          .session(session)
-          .exec();
+        }).session(session);
+
         if (otherActiveAdmins < 1) {
-          throw new AppError("Cannot deactivate or suspend the last active admin", HTTP_STATUS.CONFLICT, {
-            code: "LAST_ACTIVE_ADMIN_PROTECTED",
+          throw new AppError("Cannot suspend or deactivate the last active admin account", HTTP_STATUS.CONFLICT, {
+            code: "LAST_ACTIVE_ADMIN",
           });
         }
       }
@@ -257,7 +272,7 @@ export class UserService {
         ? { $set: update, $inc: { tokenVersion: 1 } }
         : { $set: update };
 
-      return User.findByIdAndUpdate(userId, mongoUpdate, {
+      const updatedUser = await User.findByIdAndUpdate(userId, mongoUpdate, {
         new: true,
         runValidators: true,
         context: "query",
@@ -266,6 +281,26 @@ export class UserService {
         .select(SAFE_USER_PROJECTION)
         .lean<SafeUserRecord>()
         .exec();
+
+      // When suspending/deactivating, revoke all active session families and sessions
+      // in the SAME transaction as the status/tokenVersion change. This guarantees a
+      // concurrent refresh cannot leave a usable replacement after suspension commits.
+      if (updatedUser && shouldBumpTokenVersion) {
+        const now = new Date();
+        const reason = status === "suspended" ? "suspended" : "deactivated";
+        await SessionFamily.updateMany(
+          { userId, status: "active" },
+          { $set: { status: "revoked", revokedAt: now, revokedReason: reason } },
+          { session },
+        ).exec();
+        await AuthSession.updateMany(
+          { userId, revokedAt: { $exists: false } },
+          { $set: { revokedAt: now, revokedReason: reason } },
+          { session },
+        ).exec();
+      }
+
+      return updatedUser;
     });
 
     if (!updated) throw this.notFound();
@@ -344,3 +379,5 @@ export class UserService {
 }
 
 export const userService = new UserService();
+
+

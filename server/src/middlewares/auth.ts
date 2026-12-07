@@ -5,11 +5,13 @@ import { AppError } from "../errors/AppError";
 import { asyncHandler } from "../utils/asyncHandler";
 import { verifyAccessToken } from "../utils/jwt";
 import { userService, type SafeUserRecord } from "../modules/users/user.service";
+import { sessionService } from "../modules/sessions/session.service";
 
 export interface AuthContext {
   userId: string;
   role: UserRole;
   tokenVersion: number;
+  sessionId: string;
   user: SafeUserRecord;
 }
 
@@ -47,6 +49,10 @@ export const requireAuth = asyncHandler(
       throw invalidAccessToken();
     }
 
+    // `sid` is required by verifyAccessToken and must be a real, active session
+    // belonging to the JWT subject. Never accept session IDs from request input.
+    const session = await sessionService.validateActiveSessionById(claims.sid, claims.sub);
+
     const user = await userService.findById(claims.sub);
     if (!user) throw invalidAccessToken();
 
@@ -66,12 +72,30 @@ export const requireAuth = asyncHandler(
       userId: String(user._id),
       role: user.role,
       tokenVersion: user.tokenVersion,
+      sessionId: String(session._id),
       user,
     };
 
     next();
   },
 );
+
+const forbidden = (message: string, code: string): AppError =>
+  new AppError(message, HTTP_STATUS.FORBIDDEN, { code });
+
+export const requireRole = (...roles: UserRole[]) => {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!req.auth) {
+      next(authRequired());
+      return;
+    }
+    if (!roles.includes(req.auth.role)) {
+      next(forbidden("Insufficient permissions", "FORBIDDEN"));
+      return;
+    }
+    next();
+  };
+};
 
 export const requireCustomer = (req: Request, _res: Response, next: NextFunction): void => {
   if (!req.auth) {
@@ -80,13 +104,47 @@ export const requireCustomer = (req: Request, _res: Response, next: NextFunction
   }
 
   if (req.auth.role !== "customer") {
-    next(
-      new AppError("Customer account required", HTTP_STATUS.FORBIDDEN, {
-        code: "CUSTOMER_ACCOUNT_REQUIRED",
-      }),
-    );
+    next(forbidden("Customer account required", "CUSTOMER_ACCOUNT_REQUIRED"));
     return;
   }
 
   next();
+};
+
+export const requireAdmin = (req: Request, _res: Response, next: NextFunction): void => {
+  if (!req.auth) {
+    next(authRequired());
+    return;
+  }
+  if (req.auth.role !== "admin") {
+    next(forbidden("Admin account required", "ADMIN_ACCOUNT_REQUIRED"));
+    return;
+  }
+  next();
+};
+
+export const requireOperator = (req: Request, _res: Response, next: NextFunction): void => {
+  if (!req.auth) {
+    next(authRequired());
+    return;
+  }
+  if (req.auth.role !== "operator") {
+    next(forbidden("Operator account required", "OPERATOR_ACCOUNT_REQUIRED"));
+    return;
+  }
+
+  // Fail closed: operator must have a stored branch assignment AND the real
+  // Branch module must validate that the branch exists and is active.
+  // Branch module is not implemented in P3-E, so operator access is denied.
+  if (!req.auth.user.branchId) {
+    next(forbidden("Operator branch assignment is required", "OPERATOR_BRANCH_REQUIRED"));
+    return;
+  }
+
+  next(
+    forbidden(
+      "Operator access is unavailable until branch assignment is validated",
+      "OPERATOR_BRANCH_VALIDATION_UNAVAILABLE",
+    ),
+  );
 };

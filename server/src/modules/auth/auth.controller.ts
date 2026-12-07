@@ -6,7 +6,7 @@ import { clearAuthCookies, setAuthCookies } from "../../utils/cookies";
 import { sendSuccess } from "../../utils/send-response";
 import { REGISTER_GENERIC_MESSAGE } from "./auth.constant";
 import { authService, type AuthRequestContext, type AuthTokensResult } from "./auth.service";
-import type { LoginInput, RegisterInput } from "./auth.validation";
+import type { LoginInput, RegisterInput, StaffLoginInput } from "./auth.validation";
 
 const buildContext = (req: Request): AuthRequestContext => {
   const context: AuthRequestContext = {};
@@ -50,6 +50,11 @@ export const register = async (req: Request, res: Response): Promise<void> => {
 
 export const login = async (req: Request, res: Response): Promise<void> => {
   const result = await authService.login(req.body as LoginInput, buildContext(req));
+  sendAuthResult(res, result);
+};
+
+export const staffLogin = async (req: Request, res: Response): Promise<void> => {
+  const result = await authService.staffLogin(req.body as StaffLoginInput, buildContext(req));
   sendAuthResult(res, result);
 };
 

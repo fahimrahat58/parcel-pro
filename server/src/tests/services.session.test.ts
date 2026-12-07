@@ -1,4 +1,4 @@
-﻿import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Types } from "mongoose";
 
 const setBaseEnv = () => {
@@ -23,6 +23,14 @@ const setBaseEnv = () => {
   process.env.AUTH_RATE_LIMIT_MAX = "10";
 };
 
+
+const mockSystemLock = () => {
+  vi.doMock("../modules/system/system-lock.model", () => ({
+    SystemLock: {
+      findOneAndUpdate: vi.fn().mockReturnValue({ exec: vi.fn().mockResolvedValue({ key: "user-auth-state:x", version: 1 }) }),
+    },
+  }));
+};
 const mockTx = () => {
   vi.doMock("../utils/mongo-transaction", () => ({
     runInTransaction: async (fn: (s: unknown) => Promise<unknown>) => fn({}),
@@ -94,6 +102,7 @@ describe("SessionService (P3-C remediation)", () => {
 
   it("rotateSession revokes family on replay and does not create replacement", async () => {
     mockTx();
+    mockSystemLock();
     const { AuthSession } = await import("../modules/sessions/session.model");
     const { SessionFamily } = await import("../modules/sessions/session-family.model");
     const { sessionService } = await import("../modules/sessions/session.service");
@@ -121,7 +130,11 @@ describe("SessionService (P3-C remediation)", () => {
     const sessUpdateMany = vi.spyOn(AuthSession, "updateMany").mockReturnValue({ exec: vi.fn().mockResolvedValue({ modifiedCount: 2 }) } as never);
     const create = vi.spyOn(AuthSession, "create");
 
-    await expect(sessionService.rotateSession({ refreshToken: "replayed", now })).rejects.toMatchObject({
+    await expect(sessionService.rotateSession({
+      refreshToken: "replayed",
+      now,
+      validateUser: async () => ({ ok: false as const, reason: "account_missing" as const }),
+    })).rejects.toMatchObject({
       code: "REFRESH_TOKEN_REUSE_DETECTED",
     });
 
@@ -132,6 +145,7 @@ describe("SessionService (P3-C remediation)", () => {
 
   it("rotateSession does not un-revoke old session on ambiguous failure (no compensation)", async () => {
     mockTx();
+    mockSystemLock();
     const { AuthSession } = await import("../modules/sessions/session.model");
     const { SessionFamily } = await import("../modules/sessions/session-family.model");
     const { sessionService } = await import("../modules/sessions/session.service");
@@ -159,7 +173,7 @@ describe("SessionService (P3-C remediation)", () => {
     vi.spyOn(AuthSession, "create").mockRejectedValue(new Error("db down"));
     const updateOne = vi.spyOn(AuthSession, "updateOne").mockReturnValue({ exec: vi.fn().mockResolvedValue({}) } as never);
 
-    await expect(sessionService.rotateSession({ refreshToken: "rt", now })).rejects.toThrow("db down");
+    await expect(sessionService.rotateSession({ refreshToken: "rt", now, validateUser: async () => ({ ok: true, user: { _id: String(userId), role: "customer", status: "active", tokenVersion: 0 } }) as never })).rejects.toThrow("db down");
 
     // No compensating $unset of revokedAt/revokedReason/rotatedAt should be issued.
     const unsetCalls = updateOne.mock.calls.filter((c) => JSON.stringify(c).includes("$unset"));
@@ -191,6 +205,7 @@ describe("SessionService (P3-C remediation)", () => {
 
   it("rotateSession aborts when family is revoked during in-flight rotation (family gate)", async () => {
     mockTx();
+    mockSystemLock();
     const { AuthSession } = await import("../modules/sessions/session.model");
     const { SessionFamily } = await import("../modules/sessions/session-family.model");
     const { sessionService } = await import("../modules/sessions/session.service");
@@ -216,7 +231,7 @@ describe("SessionService (P3-C remediation)", () => {
     // Family gate fails (family revoked concurrently)
     vi.spyOn(SessionFamily, "updateOne").mockReturnValue({ exec: vi.fn().mockResolvedValue({ matchedCount: 0 }) } as never);
 
-    await expect(sessionService.rotateSession({ refreshToken: "rt", now })).rejects.toMatchObject({
+    await expect(sessionService.rotateSession({ refreshToken: "rt", now, validateUser: async () => ({ ok: true, user: { _id: String(userId), role: "customer", status: "active", tokenVersion: 0 } }) as never })).rejects.toMatchObject({
       code: "SESSION_FAMILY_REVOKED",
     });
   });
@@ -252,6 +267,7 @@ describe("SessionService (P3-C remediation)", () => {
 
   it("rotateSession rejects when linking the replacement fails (transaction abort boundary)", async () => {
     mockTx();
+    mockSystemLock();
     const { AuthSession } = await import("../modules/sessions/session.model");
     const { SessionFamily } = await import("../modules/sessions/session-family.model");
     const { sessionService } = await import("../modules/sessions/session.service");
@@ -289,7 +305,7 @@ describe("SessionService (P3-C remediation)", () => {
       exec: vi.fn().mockRejectedValue(new Error("link failed")),
     } as never);
 
-    await expect(sessionService.rotateSession({ refreshToken: "rt", now })).rejects.toThrow("link failed");
+    await expect(sessionService.rotateSession({ refreshToken: "rt", now, validateUser: async () => ({ ok: true, user: { _id: String(userId), role: "customer", status: "active", tokenVersion: 0 } }) as never })).rejects.toThrow("link failed");
     expect(linkUpdate).toHaveBeenCalledWith(
       { _id: oldId },
       { $set: { replacedBySessionId: replacementId } },

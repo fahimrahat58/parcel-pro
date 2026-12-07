@@ -10,6 +10,7 @@ import { AuthSession } from "./session.model";
 import { SessionFamily } from "./session-family.model";
 import type { IAuthSession } from "./session.interface";
 import type { SessionRevokeReason } from "./session.constant";
+import { SystemLock } from "../system/system-lock.model";
 
 export interface CreateSessionInput {
   userId: string | Types.ObjectId;
@@ -35,9 +36,13 @@ export interface CreatedSessionResult {
   tokens: SessionTokens;
 }
 
+export type RotateSessionValidationResult =
+  | { ok: true; user: import("../users/user.service").SafeUserRecord }
+  | { ok: false; reason: string };
+
 type RotateSessionOutcome =
-  | { ok: true; result: CreatedSessionResult }
-  | { ok: false; code: "SESSION_FAMILY_REVOKED" | "REFRESH_TOKEN_REUSE_DETECTED" };
+  | { ok: true; result: CreatedSessionResult & { user: import("../users/user.service").SafeUserRecord } }
+  | { ok: false; code: "SESSION_FAMILY_REVOKED" | "REFRESH_TOKEN_REUSE_DETECTED" | "ACCOUNT_NOT_ACTIVE" | "INVALID_CREDENTIALS" };
 
 export interface RotateSessionInput {
   refreshToken: string;
@@ -45,6 +50,14 @@ export interface RotateSessionInput {
   userAgent?: string;
   now?: Date;
   expiresAt?: Date;
+  // Required: user eligibility is validated INSIDE the rotation transaction
+  // (after per-user lock + atomic session claim, before replacement issuance).
+  // This prevents a usable replacement from surviving concurrent
+  // suspension/deactivation or being issued for a missing/inactive/wrong-role user.
+  validateUser: (input: {
+    userId: Types.ObjectId;
+    session: ClientSession;
+  }) => Promise<RotateSessionValidationResult>;
 }
 
 export interface RevokeSessionInput {
@@ -74,7 +87,27 @@ const isExpired = (expiresAt: Date, now: Date): boolean => expiresAt.getTime() <
 const defaultExpiry = (now: Date): Date =>
   new Date(now.getTime() + env.REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60 * 1000);
 
+const USER_REFRESH_LOCK_PREFIX = "user-auth-state:";
+
 export class SessionService {
+  private async acquireUserRefreshLock(userId: Types.ObjectId, session: ClientSession): Promise<void> {
+    const key = USER_REFRESH_LOCK_PREFIX + String(userId);
+    // Atomic upsert inside the transaction so concurrent refresh/status-change
+    // operations serialize on the same per-user lock document (real write conflict).
+    const lock = await SystemLock.findOneAndUpdate(
+      { key },
+      { $inc: { version: 1 }, $setOnInsert: { key } },
+      { new: true, upsert: true, session },
+    ).exec();
+    if (!lock) {
+      throw new AppError("Account state lock missing", HTTP_STATUS.SERVICE_UNAVAILABLE, { code: "AUTH_STATE_LOCK_MISSING" });
+    }
+  }
+
+  // Used by user status changes to serialize against in-flight refresh rotation.
+  async acquireUserAuthStateLock(userId: Types.ObjectId, session: ClientSession): Promise<void> {
+    await this.acquireUserRefreshLock(userId, session);
+  }
   async createSession(input: CreateSessionInput): Promise<CreatedSessionResult> {
     const now = input.now ?? new Date();
     const expiresAt = input.expiresAt ?? defaultExpiry(now);
@@ -199,7 +232,55 @@ export class SessionService {
     return session;
   }
 
-  async rotateSession(input: RotateSessionInput): Promise<CreatedSessionResult> {
+  async validateActiveSessionById(
+    sessionId: string,
+    userId: string | Types.ObjectId,
+    now = new Date(),
+  ) {
+    if (!Types.ObjectId.isValid(sessionId)) {
+      throw new AppError("Invalid session", HTTP_STATUS.UNAUTHORIZED, { code: "SESSION_INVALID" });
+    }
+
+    const sid = new Types.ObjectId(sessionId);
+    const uid = toObjectId(userId, "userId");
+    const session = await AuthSession.findById(sid).exec();
+    if (!session) {
+      throw new AppError("Invalid session", HTTP_STATUS.UNAUTHORIZED, { code: "SESSION_INVALID" });
+    }
+
+    if (String(session.userId) !== String(uid)) {
+      // Do not leak cross-user session existence.
+      throw new AppError("Invalid session", HTTP_STATUS.UNAUTHORIZED, { code: "SESSION_INVALID" });
+    }
+
+    if (session.revokedAt) {
+      throw new AppError("Session has been revoked", HTTP_STATUS.UNAUTHORIZED, { code: "SESSION_REVOKED" });
+    }
+    if (isExpired(session.expiresAt, now)) {
+      throw new AppError("Session has expired", HTTP_STATUS.UNAUTHORIZED, { code: "SESSION_EXPIRED" });
+    }
+
+    const family = await SessionFamily.findOne({ familyId: session.tokenFamilyId }).lean().exec();
+    if (!family || family.status !== "active") {
+      if (!session.revokedAt) {
+        await AuthSession.updateOne(
+          { _id: session._id, revokedAt: { $exists: false } },
+          { $set: { revokedAt: now, revokedReason: family?.revokedReason ?? "reuse_detected" } },
+        ).exec();
+      }
+      throw new AppError("Session family is revoked", HTTP_STATUS.UNAUTHORIZED, {
+        code: "SESSION_FAMILY_REVOKED",
+      });
+    }
+
+    if (String(family.userId) !== String(uid)) {
+      throw new AppError("Invalid session", HTTP_STATUS.UNAUTHORIZED, { code: "SESSION_INVALID" });
+    }
+
+    return session;
+  }
+
+  async rotateSession(input: RotateSessionInput): Promise<CreatedSessionResult & { user: import("../users/user.service").SafeUserRecord }> {
     const now = input.now ?? new Date();
     const presentedHash = sha256(input.refreshToken);
     const expiresAt = input.expiresAt ?? defaultExpiry(now);
@@ -216,19 +297,14 @@ export class SessionService {
         });
       }
 
+      // Serialize refresh against account-status changes for the same user.
+      // updateAccountStatus takes this lock inside its own transaction; taking it
+      // here makes refresh<->suspension/deactivation a real write conflict (no TOCTOU).
+      await this.acquireUserRefreshLock(existing.userId, session);
+
       const family = await SessionFamily.findOne({ familyId: existing.tokenFamilyId }).session(session).exec();
       if (!family) {
-        // No authoritative family record => fail safe: create a revoked family
-        // record (when the owner is known) and revoke all known sessions.
-        // Return a sentinel instead of throwing: throwing would roll back the
-        // revocation we just wrote inside this transaction.
-        await this.revokeFamilyInTransaction(
-          existing.tokenFamilyId,
-          "reuse_detected",
-          now,
-          session,
-          existing.userId,
-        );
+        await this.revokeFamilyInTransaction(existing.tokenFamilyId, "reuse_detected", now, session, existing.userId);
         return { ok: false, code: "SESSION_FAMILY_REVOKED" };
       }
 
@@ -236,19 +312,15 @@ export class SessionService {
         Boolean(existing.revokedAt) || Boolean(existing.rotatedAt) || Boolean(existing.replacedBySessionId);
 
       if (family.status !== "active" || isReplay) {
-        // Permanent family revocation (idempotent). Committed via the sentinel
-        // return below; never rolled back by the rejection.
         await this.revokeFamilyInTransaction(existing.tokenFamilyId, "reuse_detected", now, session, existing.userId);
         return { ok: false, code: "REFRESH_TOKEN_REUSE_DETECTED" };
       }
 
       if (isExpired(existing.expiresAt, now)) {
-        // No writes yet, so aborting the transaction is safe.
         throw new AppError("Session has expired", HTTP_STATUS.UNAUTHORIZED, { code: "SESSION_EXPIRED" });
       }
 
       // Atomic claim of the presented active session record within transaction.
-      // Any concurrent claim/write conflict causes tx abort/retry; we never un-revoke on failure.
       const claimed = await AuthSession.findOneAndUpdate(
         {
           _id: existing._id,
@@ -268,14 +340,27 @@ export class SessionService {
       ).exec();
 
       if (!claimed) {
-        // Lost claim race / state changed. Treat as reuse, revoke family, and
-        // COMMIT the revocation via sentinel (throwing would roll it back).
         await this.revokeFamilyInTransaction(existing.tokenFamilyId, "reuse_detected", now, session, existing.userId);
         return { ok: false, code: "REFRESH_TOKEN_REUSE_DETECTED" };
       }
 
-      const tokens = createTokenBundle(expiresAt, claimed.tokenFamilyId);
+      // Validate user eligibility INSIDE the transaction, after lock + claim.
+      // Mandatory: never issue a replacement without in-transaction validation.
+      // On failure: revoke family (commit via sentinel) and never issue replacement.
+      if (typeof input.validateUser !== "function") {
+        throw new AppError("Session rotation validation is required", HTTP_STATUS.INTERNAL_SERVER_ERROR, {
+          code: "SESSION_ROTATION_VALIDATION_REQUIRED",
+        });
+      }
+      const validation = await input.validateUser({ userId: claimed.userId, session });
+      if (!validation.ok) {
+        const revokeReason: SessionRevokeReason =
+          validation.reason === "suspended" ? "suspended" : validation.reason === "deactivated" ? "deactivated" : "admin_action";
+        await this.revokeFamilyInTransaction(claimed.tokenFamilyId, revokeReason, now, session, claimed.userId);
+        return { ok: false, code: validation.reason === "account_missing" ? "INVALID_CREDENTIALS" : "ACCOUNT_NOT_ACTIVE" };
+      }
 
+      const tokens = createTokenBundle(expiresAt, claimed.tokenFamilyId);
       const [replacement] = await AuthSession.create(
         [
           {
@@ -292,41 +377,30 @@ export class SessionService {
         { session },
       );
       if (!replacement) {
-        throw new AppError("Failed to create rotated session", HTTP_STATUS.INTERNAL_SERVER_ERROR, {
-          code: "SESSION_ROTATION_CREATE_FAILED",
-        });
+        throw new AppError("Failed to create rotated session", HTTP_STATUS.INTERNAL_SERVER_ERROR, { code: "SESSION_ROTATION_CREATE_FAILED" });
       }
 
-      // Authoritative family gate: only attach successor if family is still active.
-      // If family was revoked concurrently, this match fails and we abort the transaction.
       const familyGate = await SessionFamily.updateOne(
         { familyId: claimed.tokenFamilyId, status: "active" },
         { $set: { currentSessionId: replacement._id, lastUsedAt: now } },
         { session },
       ).exec();
       if (familyGate.matchedCount < 1) {
-        throw new AppError("Session family is revoked", HTTP_STATUS.UNAUTHORIZED, {
-          code: "SESSION_FAMILY_REVOKED",
-        });
+        throw new AppError("Session family is revoked", HTTP_STATUS.UNAUTHORIZED, { code: "SESSION_FAMILY_REVOKED" });
       }
 
-      await AuthSession.updateOne(
-        { _id: claimed._id },
-        { $set: { replacedBySessionId: replacement._id } },
-        { session },
-      ).exec();
+      await AuthSession.updateOne({ _id: claimed._id }, { $set: { replacedBySessionId: replacement._id } }, { session }).exec();
 
-      return {
-        ok: true,
-        result: {
-          session: replacement.toObject() as IAuthSession & { _id: Types.ObjectId },
-          tokens,
-        },
-      };
+      return { ok: true, result: { session: replacement.toObject() as IAuthSession & { _id: Types.ObjectId }, tokens, user: validation.user } };
     }).then((outcome) => {
       if (!outcome.ok) {
-        const message =
-          outcome.code === "SESSION_FAMILY_REVOKED" ? "Session family is revoked" : "Refresh token reuse detected";
+        if (outcome.code === "ACCOUNT_NOT_ACTIVE") {
+          throw new AppError("Account is not active", HTTP_STATUS.FORBIDDEN, { code: "ACCOUNT_NOT_ACTIVE" });
+        }
+        if (outcome.code === "INVALID_CREDENTIALS") {
+          throw new AppError("Invalid email or password", HTTP_STATUS.UNAUTHORIZED, { code: "INVALID_CREDENTIALS" });
+        }
+        const message = outcome.code === "SESSION_FAMILY_REVOKED" ? "Session family is revoked" : "Refresh token reuse detected";
         throw new AppError(message, HTTP_STATUS.UNAUTHORIZED, { code: outcome.code });
       }
       return outcome.result;

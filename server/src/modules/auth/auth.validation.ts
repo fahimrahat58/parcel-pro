@@ -28,5 +28,11 @@ export const loginSchema = z.strictObject({
   password: z.string().min(1, "Password is required").max(AUTH_CONSTANTS.maxPasswordLength),
 });
 
+export const staffLoginSchema = z.strictObject({
+  email: normalizedEmailSchema,
+  password: z.string().min(1, "Password is required").max(AUTH_CONSTANTS.maxPasswordLength),
+});
+
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
+export type StaffLoginInput = z.infer<typeof staffLoginSchema>;
