@@ -10,6 +10,12 @@ const authSessionSchema = new Schema<IAuthSession, AuthSessionModel>(
       required: true,
       index: true,
     },
+    role: {
+      type: String,
+      enum: ["customer", "operator", "admin"],
+      required: true,
+      index: true,
+    },
     refreshTokenHash: {
       type: String,
       required: true,

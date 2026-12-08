@@ -40,9 +40,9 @@ export const errorHandler = (
     response.error.details = err.details;
   }
 
-  if (env.NODE_ENV !== "production" && err instanceof Error && err.stack) {
-    response.stack = err.stack;
-  }
+  // Never expose internal stack traces or filesystem paths in HTTP responses.
+  // Server-side diagnostics are emitted via console.error above / application logging.
+  void env;
 
   res.status(statusCode).json(response);
 };

@@ -14,6 +14,7 @@ import { SystemLock } from "../system/system-lock.model";
 
 export interface CreateSessionInput {
   userId: string | Types.ObjectId;
+  role: import("../../constants/auth").UserRole;
   ip?: string;
   userAgent?: string;
   now?: Date;
@@ -57,6 +58,7 @@ export interface RotateSessionInput {
   validateUser: (input: {
     userId: Types.ObjectId;
     session: ClientSession;
+    sessionRole: import("../../constants/auth").UserRole;
   }) => Promise<RotateSessionValidationResult>;
 }
 
@@ -154,6 +156,7 @@ export class SessionService {
         [
           {
             userId,
+            role: input.role,
             refreshTokenHash: tokens.refreshTokenHash,
             csrfTokenHash: tokens.csrfTokenHash,
             tokenFamilyId,
@@ -352,7 +355,7 @@ export class SessionService {
           code: "SESSION_ROTATION_VALIDATION_REQUIRED",
         });
       }
-      const validation = await input.validateUser({ userId: claimed.userId, session });
+      const validation = await input.validateUser({ userId: claimed.userId, session, sessionRole: claimed.role });
       if (!validation.ok) {
         const revokeReason: SessionRevokeReason =
           validation.reason === "suspended" ? "suspended" : validation.reason === "deactivated" ? "deactivated" : "admin_action";
@@ -365,6 +368,8 @@ export class SessionService {
         [
           {
             userId: claimed.userId,
+            // Role is bound to the validated, current user state (no stale role carryover).
+            role: validation.user.role,
             refreshTokenHash: tokens.refreshTokenHash,
             csrfTokenHash: tokens.csrfTokenHash,
             tokenFamilyId: claimed.tokenFamilyId,

@@ -19,6 +19,7 @@
       description:
         "Customer local authentication. Access tokens are returned in JSON as short-lived JWTs. Refresh and CSRF tokens are delivered only as cookies.",
     },
+    { name: "Branches", description: "Admin-only branch management (P3-H.1)." },
   ],
   paths: {
     "/health": {
@@ -217,6 +218,94 @@
         },
       },
     },
+    "/auth/forgot-password": {
+      post: {
+        tags: ["Auth"],
+        summary: "Request a password reset link",
+        description:
+          "Public endpoint. Accepts a normalized email and always returns the same generic 200 response for unknown, ineligible, and eligible accounts to prevent account enumeration. If password reset mailer configuration is unavailable, the endpoint fails closed with a uniform 503 before any account lookup. For eligible active customers, a one-time password-reset token is created in a MongoDB transaction, the raw token is emailed only after commit via the trusted configured reset URL base, and the raw token is never stored or returned. If SMTP delivery fails after token creation, the token is best-effort invalidated and the same generic 200 response is returned.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/ForgotPasswordRequest" },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "Generic non-enumerating response (sent, unknown, ineligible, or delivery failure after token creation).",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/GenericSuccessResponse" },
+              },
+            },
+          },
+          "400": { description: "Validation error", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "429": { description: "Rate limited", content: { "application/json": { schema: { $ref: "#/components/schemas/RateLimitResponse" } } } },
+          "503": { description: "Mailer unavailable (preflight) or transactional storage unavailable", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+        },
+      },
+    },
+    "/auth/reset-password": {
+      post: {
+        tags: ["Auth"],
+        summary: "Reset a customer password using a one-time token",
+        description:
+          "Public endpoint. Validates a one-time password-reset token and sets a new local password for an eligible active customer account only. The operation is transactional and fail-closed: token consumption, password update, session/family revocation, and outstanding reset-token invalidation occur in the same MongoDB transaction. Successful reset revokes all active sessions, increments tokenVersion, clears lockout fields, preserves Google identity linkage, and does not issue access/refresh tokens.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/ResetPasswordRequest" },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "Password reset completed. User must sign in again.",
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/GenericSuccessResponse" },
+              },
+            },
+          },
+          "400": { description: "Validation error or invalid/expired/used reset token (generic)", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "429": { description: "Rate limited", content: { "application/json": { schema: { $ref: "#/components/schemas/RateLimitResponse" } } } },
+          "503": { description: "Transactional storage unavailable; reset fails closed", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+        },
+      },
+    },
+    "/auth/google": {
+      post: {
+        tags: ["Auth"],
+        summary: "Authenticate a customer with a Google ID token",
+        description:
+          "P3-F customer-only Google sign-in. The server verifies the Google ID token signature, audience (GOOGLE_CLIENT_ID), issuer, expiry, subject, email, and email_verified=true. No Google token is stored. Supports: new customer creation (no password), existing linked customer login, and safe atomic linking for an existing active local customer with the same verified email. Admin/operator accounts are never linked or authenticated here. Suspended/deactivated customers and identity conflicts are rejected with generic errors. On success sets the same HttpOnly refresh + CSRF cookies and returns the same access-token/session-bound response shape as local login.",
+        requestBody: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: { $ref: "#/components/schemas/GoogleLoginRequest" },
+            },
+          },
+        },
+        responses: {
+          "200": {
+            description: "Authenticated customer. Sets refresh/CSRF cookies.",
+            headers: {
+              "Set-Cookie": { description: "Refresh (HttpOnly) and CSRF cookies", schema: { type: "string" } },
+            },
+            content: { "application/json": { schema: { $ref: "#/components/schemas/AuthResponse" } } },
+          },
+          "400": { description: "Validation error", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Google authentication failed (generic)", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Account not eligible (generic)", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "429": { description: "Rate limited", content: { "application/json": { schema: { $ref: "#/components/schemas/RateLimitResponse" } } } },
+          "503": { description: "Google auth not configured or transactional storage unavailable", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+        },
+      },
+    },
     "/auth/refresh": {
       post: {
         tags: ["Auth"],
@@ -391,7 +480,88 @@
         },
       },
     },
-  },
+    "/branches": {
+      get: {
+        tags: ["Branches"],
+        summary: "List branches (admin only)",
+        description: "Returns paginated branches. Admin-only in P3-H.1.",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } },
+          { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 20 } },
+          { name: "sortBy", in: "query", schema: { type: "string", enum: ["createdAt","updatedAt","name","code","district","area"], default: "createdAt" } },
+          { name: "sortOrder", in: "query", schema: { type: "string", enum: ["asc","desc"], default: "desc" } },
+          { name: "isActive", in: "query", schema: { type: "boolean" } },
+          { name: "district", in: "query", schema: { type: "string" } },
+          { name: "search", in: "query", schema: { type: "string" } }
+        ],
+        responses: {
+          "200": { description: "Branches list", content: { "application/json": { schema: { $ref: "#/components/schemas/BranchListResponse" } } } },
+          "400": { description: "Validation error", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Unauthorized", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Forbidden (admin required)", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      },
+      post: {
+        tags: ["Branches"],
+        summary: "Create branch (admin only)",
+        security: [{ bearerAuth: [] }],
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/CreateBranchRequest" } } } },
+        responses: {
+          "201": { description: "Branch created", content: { "application/json": { schema: { $ref: "#/components/schemas/BranchResponse" } } } },
+          "400": { description: "Validation error", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Unauthorized", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Forbidden (admin required)", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "409": { description: "Branch code conflict", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/branches/{id}": {
+      get: {
+        tags: ["Branches"],
+        summary: "Get branch by id (admin only)",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[a-fA-F0-9]{24}$" } }],
+        responses: {
+          "200": { description: "Branch", content: { "application/json": { schema: { $ref: "#/components/schemas/BranchResponse" } } } },
+          "400": { description: "Invalid id", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Unauthorized", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Forbidden", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "404": { description: "Not found", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      },
+      patch: {
+        tags: ["Branches"],
+        summary: "Update branch (admin only)",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[a-fA-F0-9]{24}$" } }],
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/UpdateBranchRequest" } } } },
+        responses: {
+          "200": { description: "Branch updated", content: { "application/json": { schema: { $ref: "#/components/schemas/BranchResponse" } } } },
+          "400": { description: "Validation error", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Unauthorized", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Forbidden", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "404": { description: "Not found", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "409": { description: "Branch code conflict", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/branches/{id}/status": {
+      patch: {
+        tags: ["Branches"],
+        summary: "Activate/deactivate branch (admin only)",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[a-fA-F0-9]{24}$" } }],
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/UpdateBranchStatusRequest" } } } },
+        responses: {
+          "200": { description: "Branch status updated", content: { "application/json": { schema: { $ref: "#/components/schemas/BranchResponse" } } } },
+          "400": { description: "Validation error", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Unauthorized", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Forbidden", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "404": { description: "Not found", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    }  },
   components: {
     securitySchemes: {
       bearerAuth: {
@@ -479,15 +649,45 @@
         },
         required: ["email", "password"],
       },
-      CustomerProfile: {
+      GoogleLoginRequest: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          idToken: {
+            type: "string",
+            description: "Google ID token obtained by the client from Google Sign-In. Never logged or stored server-side.",
+            example: "eyJhbGciOiJSUzI1NiIs...",
+          },
+        },
+        required: ["idToken"],
+      },
+      ForgotPasswordRequest: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          email: { type: "string", format: "email", maxLength: 254, example: "ayesha@example.com" },
+        },
+        required: ["email"],
+      },
+      ResetPasswordRequest: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          token: { type: "string", minLength: 1, maxLength: 2048, example: "reset-token-from-email-link" },
+          newPassword: { type: "string", minLength: 8, maxLength: 128, example: "NewCorrectHorseBatteryStaple1" },
+        },
+        required: ["token", "newPassword"],
+      },
+      UserProfile: {
         type: "object",
         properties: {
           id: { type: "string", example: "65f1f2f3f4f5f6f7f8f9f0a1" },
           name: { type: "string", example: "Ayesha Rahman" },
           email: { type: "string", format: "email", example: "ayesha@example.com" },
           phone: { type: "string", example: "+8801700000000" },
-          role: { type: "string", enum: ["customer"], example: "customer" },
-          status: { type: "string", enum: ["active"], example: "active" },
+          role: { type: "string", enum: ["customer", "operator", "admin"], example: "customer" },
+          status: { type: "string", enum: ["active", "suspended", "deactivated"], example: "active" },
+          branchId: { type: "string", nullable: true, example: "65f1f2f3f4f5f6f7f8f9f0b2" },
           authProviders: { type: "array", items: { type: "string" }, example: ["local"] },
           isEmailVerified: { type: "boolean", example: false },
           mustChangePassword: { type: "boolean", example: false },
@@ -495,18 +695,86 @@
           createdAt: { type: "string", format: "date-time" },
           updatedAt: { type: "string", format: "date-time" },
         },
-        required: [
-          "id",
-          "name",
-          "email",
-          "role",
-          "status",
-          "authProviders",
-          "isEmailVerified",
-          "mustChangePassword",
-          "createdAt",
-          "updatedAt",
-        ],
+        required: ["id", "name", "email", "role", "status", "authProviders", "isEmailVerified", "mustChangePassword", "createdAt", "updatedAt"],
+      },
+      Branch: {
+        type: "object",
+        properties: {
+          id: { type: "string", example: "65f1f2f3f4f5f6f7f8f9f0b2" },
+          name: { type: "string", example: "Dhaka Mirpur Branch" },
+          code: { type: "string", example: "DHK-MIR-01" },
+          address: { type: "string", example: "Mirpur 10, Dhaka" },
+          district: { type: "string", example: "Dhaka" },
+          area: { type: "string", example: "Mirpur" },
+          phone: { type: "string", example: "+8801700000000" },
+          isActive: { type: "boolean", example: true },
+          createdAt: { type: "string", format: "date-time" },
+          updatedAt: { type: "string", format: "date-time" },
+        },
+        required: ["id", "name", "code", "address", "isActive", "createdAt", "updatedAt"],
+      },
+      CreateBranchRequest: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          name: { type: "string", minLength: 2, maxLength: 120 },
+          code: { type: "string", minLength: 2, maxLength: 32 },
+          address: { type: "string", minLength: 3, maxLength: 500 },
+          district: { type: "string", maxLength: 80 },
+          area: { type: "string", maxLength: 80 },
+          phone: { type: "string", minLength: 5, maxLength: 30 },
+          isActive: { type: "boolean" },
+        },
+        required: ["name", "code", "address"],
+      },
+      UpdateBranchRequest: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          name: { type: "string", minLength: 2, maxLength: 120 },
+          code: { type: "string", minLength: 2, maxLength: 32 },
+          address: { type: "string", minLength: 3, maxLength: 500 },
+          district: { type: "string", maxLength: 80 },
+          area: { type: "string", maxLength: 80 },
+          phone: { type: "string", minLength: 5, maxLength: 30 },
+        },
+      },
+      UpdateBranchStatusRequest: {
+        type: "object",
+        additionalProperties: false,
+        properties: { isActive: { type: "boolean" } },
+        required: ["isActive"],
+      },
+      BranchResponse: {
+        type: "object",
+        properties: {
+          success: { type: "boolean", example: true },
+          message: { type: "string", example: "Branch retrieved" },
+          data: { type: "object", properties: { branch: { $ref: "#/components/schemas/Branch" } }, required: ["branch"] },
+        },
+        required: ["success", "message", "data"],
+      },
+      BranchListResponse: {
+        type: "object",
+        properties: {
+          success: { type: "boolean", example: true },
+          message: { type: "string", example: "Branches retrieved" },
+          data: {
+            type: "object",
+            properties: {
+              items: { type: "array", items: { $ref: "#/components/schemas/Branch" } },
+              meta: {
+                type: "object",
+                properties: {
+                  page: { type: "integer" }, limit: { type: "integer" }, total: { type: "integer" }, totalPages: { type: "integer" }, sortBy: { type: "string" }, sortOrder: { type: "string" },
+                },
+                required: ["page","limit","total","totalPages","sortBy","sortOrder"],
+              },
+            },
+            required: ["items","meta"],
+          },
+        },
+        required: ["success", "message", "data"],
       },
       AuthResponse: {
         type: "object",
@@ -585,3 +853,4 @@
     },
   },
 };
+

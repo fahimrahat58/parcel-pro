@@ -73,7 +73,7 @@ describeReplica("P3-E bootstrap admin CLI (real MongoDB replica set)", () => {
       expect(user?.status).toBe("active");
       expect(user?.passwordHash).toBeTruthy();
       expect(user?.passwordHash).not.toBe("SuperSecret123!");
-      expect(String(user?.passwordHash)).toMatch(/^$argon2id$/);
+      expect(String(user?.passwordHash)).toMatch(/^\$argon2id\$/);
 
       const allLogs = [...logSpy.mock.calls, ...errSpy.mock.calls].flat().map(String).join('\n');
       expect(allLogs).not.toContain("SuperSecret123!");
@@ -102,6 +102,7 @@ describeReplica("P3-E bootstrap admin CLI (real MongoDB replica set)", () => {
       email: "taken@example.com",
       role: "customer",
       status: "active",
+      passwordHash: "$argon2id$v=19$m=19456,t=2,p=1$VY7fpXw53ewqMLOc7Vk4xg$6Vq8r4Y0mB2kzRrKQqZp2VtJwN8nS4s4P3Y2M1A0bCk",
       authProviders: ["local"],
       isEmailVerified: true,
       mustChangePassword: false,

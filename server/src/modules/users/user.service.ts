@@ -120,6 +120,21 @@ export class UserService {
       .exec();
   }
 
+  async findByGoogleIdForAuth(
+    googleId: string,
+    session: ClientSession,
+  ): Promise<SafeAuthUserRecord | null> {
+    const id = googleId.trim();
+    if (!id) return null;
+    return User.findOne({ "google.googleId": id } as FilterQuery<IUser>)
+      .select(
+        `${SAFE_USER_PROJECTION} passwordHash failedLoginCount lockUntil google.googleId google.email google.emailVerified google.linkedAt`,
+      )
+      .session(session)
+      .lean<SafeAuthUserRecord>()
+      .exec();
+  }
+
   async findByEmailForAuth(email: string): Promise<SafeAuthUserRecord | null> {
     const normalized = normalizeEmail(email);
     return User.findOne({ email: normalized } as FilterQuery<IUser>)
@@ -130,11 +145,32 @@ export class UserService {
       .exec();
   }
 
+  async findByEmailForAuthInTx(email: string, session: ClientSession): Promise<SafeAuthUserRecord | null> {
+    const normalized = normalizeEmail(email);
+    return User.findOne({ email: normalized } as FilterQuery<IUser>)
+      .select(
+        `${SAFE_USER_PROJECTION} passwordHash failedLoginCount lockUntil google.googleId google.email google.emailVerified google.linkedAt`,
+      )
+      .session(session)
+      .lean<SafeAuthUserRecord>()
+      .exec();
+  }
+
   async findByIdForAuth(id: string | Types.ObjectId): Promise<SafeAuthUserRecord | null> {
     return User.findById(toObjectId(id))
       .select(
         `${SAFE_USER_PROJECTION} passwordHash failedLoginCount lockUntil google.googleId google.email google.emailVerified google.linkedAt`,
       )
+      .lean<SafeAuthUserRecord>()
+      .exec();
+  }
+
+  async findByIdForAuthInTx(id: string | Types.ObjectId, session: ClientSession): Promise<SafeAuthUserRecord | null> {
+    return User.findById(toObjectId(id))
+      .select(
+        `${SAFE_USER_PROJECTION} passwordHash failedLoginCount lockUntil google.googleId google.email google.emailVerified google.linkedAt`,
+      )
+      .session(session)
       .lean<SafeAuthUserRecord>()
       .exec();
   }
@@ -163,6 +199,100 @@ export class UserService {
       });
     }
     return safe;
+  }
+
+  async createGoogleCustomerUser(
+    input: { name: string; email: string; google: NonNullable<IUser["google"]> },
+    session: ClientSession,
+  ): Promise<SafeUserRecord> {
+    const [doc] = await User.create(
+      [
+        {
+          name: input.name,
+          email: normalizeEmail(input.email),
+          role: "customer",
+          status: "active",
+          authProviders: ["google"],
+          isEmailVerified: true,
+          google: input.google,
+          mustChangePassword: false,
+          failedLoginCount: 0,
+          tokenVersion: 0,
+        },
+      ],
+      { session },
+    );
+    if (!doc) {
+      throw new AppError("Failed to create user", HTTP_STATUS.INTERNAL_SERVER_ERROR, { code: "USER_CREATE_FAILED" });
+    }
+    const safe = await User.findById(doc._id).select(SAFE_USER_PROJECTION).session(session).lean<SafeUserRecord>().exec();
+    if (!safe) {
+      throw new AppError("Failed to load created user", HTTP_STATUS.INTERNAL_SERVER_ERROR, { code: "USER_CREATE_READBACK_FAILED" });
+    }
+    return safe;
+  }
+
+  async linkGoogleToExistingCustomer(
+    id: string | Types.ObjectId,
+    verified: { subject: string; email: string; emailVerified: true },
+    session: ClientSession,
+  ): Promise<SafeUserRecord | null> {
+    const userId = toObjectId(id);
+    // Must include select:false credential fields so pre-validate/provider reconciliation
+    // preserves existing local auth and we never overwrite/lose passwordHash.
+    const existing = await User.findById(userId).select("+passwordHash +google").session(session).exec();
+    if (!existing) return null;
+    if (existing.role !== "customer" || existing.status !== "active") return null;
+    if (existing.google?.googleId && existing.google.googleId !== verified.subject) return null;
+    if (existing.email !== normalizeEmail(verified.email)) return null;
+
+    const providers = new Set(existing.authProviders ?? []);
+    providers.add("google");
+    if (existing.passwordHash) providers.add("local");
+    // preserve local if present; never remove.
+    existing.google = {
+      googleId: verified.subject,
+      email: verified.email,
+      emailVerified: true,
+      linkedAt: existing.google?.linkedAt ?? new Date(),
+    };
+    existing.authProviders = Array.from(providers) as IUser["authProviders"];
+    // Keep isEmailVerified true if already true; Google verification also confirms it.
+    existing.isEmailVerified = true;
+    // Never touch role/branchId/passwordHash/name/phone/status/tokenVersion.
+    await existing.save({ session });
+
+    return User.findById(userId).select(SAFE_USER_PROJECTION).session(session).lean<SafeUserRecord>().exec();
+  }
+
+  async ensureGoogleLinkOnUser(
+    id: string | Types.ObjectId,
+    verified: { subject: string; email: string; emailVerified: true },
+    session: ClientSession,
+  ): Promise<SafeUserRecord | null> {
+    const userId = toObjectId(id);
+    // Must include select:false credential fields so pre-validate/provider reconciliation
+    // preserves existing local auth and we never overwrite/lose passwordHash.
+    const existing = await User.findById(userId).select("+passwordHash +google").session(session).exec();
+    if (!existing) return null;
+    if (existing.role !== "customer" || existing.status !== "active") return null;
+    if (existing.google?.googleId && existing.google.googleId !== verified.subject) return null;
+    if (existing.google?.email && existing.google.email !== verified.email) return null;
+
+    const providers = new Set(existing.authProviders ?? []);
+    providers.add("google");
+    if (existing.passwordHash) providers.add("local");
+    existing.google = {
+      googleId: verified.subject,
+      email: verified.email,
+      emailVerified: true,
+      linkedAt: existing.google?.linkedAt ?? new Date(),
+    };
+    existing.authProviders = Array.from(providers) as IUser["authProviders"];
+    existing.isEmailVerified = true;
+    await existing.save({ session });
+
+    return User.findById(userId).select(SAFE_USER_PROJECTION).session(session).lean<SafeUserRecord>().exec();
   }
 
   async updateAllowedProfileFields(
@@ -366,6 +496,36 @@ export class UserService {
     await User.updateOne({ _id: userId }, { $set: { lockUntil: lockedUntil } }).exec();
 
     return { failedLoginCount: incremented.failedLoginCount, lockedUntil };
+  }
+
+  async applyPasswordResetInTransaction(input: {
+    userId: string | Types.ObjectId;
+    passwordHash: string;
+    now: Date;
+    session: ClientSession;
+  }): Promise<SafeUserRecord | null> {
+    const userId = toObjectId(input.userId);
+    // Must load select:false credential fields so pre-validate/provider reconciliation
+    // preserves linked Google identity and derives authProviders correctly.
+    const existing = await User.findById(userId).select("+passwordHash +google").session(input.session).exec();
+    if (!existing) return null;
+
+    const providers = new Set(existing.authProviders ?? []);
+    providers.add("local");
+    if (existing.google?.googleId) providers.add("google");
+
+    existing.passwordHash = input.passwordHash;
+    existing.passwordChangedAt = input.now;
+    existing.mustChangePassword = false;
+    existing.failedLoginCount = 0;
+    existing.set("lockUntil", undefined);
+    existing.tokenVersion = (existing.tokenVersion ?? 0) + 1;
+    existing.authProviders = Array.from(providers) as IUser["authProviders"];
+    // Preserve role/status/profile/isEmailVerified/google/branch fields.
+
+    await existing.save({ session: input.session });
+
+    return User.findById(userId).select(SAFE_USER_PROJECTION).session(input.session).lean<SafeUserRecord>().exec();
   }
 
   async findByIdUnsafeInternal(id: string | Types.ObjectId): Promise<UserDocument | null> {

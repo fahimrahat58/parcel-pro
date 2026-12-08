@@ -117,3 +117,121 @@ describe("PasswordResetTokenService (P3-C)", () => {
     );
   });
 });
+
+
+  it("createTokenInTransaction stores hash and supports session option", async () => {
+    const { PasswordResetToken } = await import("../modules/password-reset/password-reset.model");
+    const { passwordResetTokenService } = await import("../modules/password-reset/password-reset.service");
+    const session = { id: "s1" } as unknown as import("mongoose").ClientSession;
+    const createSpy = vi.spyOn(PasswordResetToken, "create").mockImplementation((docs: unknown) => {
+      const doc = Array.isArray(docs) ? (docs[0] as Record<string, unknown>) : (docs as Record<string, unknown>);
+      return Promise.resolve([
+        { ...doc, _id: new Types.ObjectId(), toObject: () => ({ ...doc, _id: new Types.ObjectId() }) },
+      ]) as never;
+    });
+
+    const expiresAt = new Date(Date.now() + 60_000);
+    const result = await passwordResetTokenService.createTokenInTransaction(
+      { userId: new Types.ObjectId(), purpose: "password_reset", expiresAt },
+      { session },
+    );
+
+    expect(result.token).toBeTruthy();
+    expect(result.record.tokenHash).toMatch(/^[a-f0-9]{64}$/);
+    expect((createSpy.mock.calls[0]?.[1] as { session?: unknown } | undefined)?.session).toBe(session);
+  });
+
+  it("findCandidateByTokenHash scopes by hash+purpose and can use session", async () => {
+    const { PasswordResetToken } = await import("../modules/password-reset/password-reset.model");
+    const { passwordResetTokenService } = await import("../modules/password-reset/password-reset.service");
+    const session = { id: "s2" } as unknown as import("mongoose").ClientSession;
+    const exec = vi.fn().mockResolvedValue({ _id: new Types.ObjectId() });
+    const sessionFn = vi.fn().mockReturnValue({ exec });
+    const selectFn = vi.fn().mockReturnValue({ session: sessionFn });
+    const findOne = vi.spyOn(PasswordResetToken, "findOne").mockReturnValue({ select: selectFn } as never);
+
+    await passwordResetTokenService.findCandidateByTokenHash("a".repeat(64), "password_reset", { session });
+
+    expect(findOne).toHaveBeenCalledWith({ tokenHash: "a".repeat(64), purpose: "password_reset" });
+    expect(selectFn).toHaveBeenCalledWith("+tokenHash");
+    expect(sessionFn).toHaveBeenCalledWith(session);
+  });
+
+  it("consumeTokenForUserInTransaction atomically consumes only matching user/purpose/active token", async () => {
+    const { PasswordResetToken } = await import("../modules/password-reset/password-reset.model");
+    const { passwordResetTokenService } = await import("../modules/password-reset/password-reset.service");
+    const userId = new Types.ObjectId();
+    const now = new Date("2026-03-17T00:00:00.000Z");
+    const session = { id: "s3" } as unknown as import("mongoose").ClientSession;
+    const exec = vi.fn().mockResolvedValue({ _id: new Types.ObjectId(), usedAt: now });
+    const sessionFn = vi.fn().mockReturnValue({ exec });
+    const findOneAndUpdate = vi.spyOn(PasswordResetToken, "findOneAndUpdate").mockReturnValue({ session: sessionFn } as never);
+
+    const out = await passwordResetTokenService.consumeTokenForUserInTransaction({
+      tokenHash: "b".repeat(64),
+      userId,
+      purpose: "password_reset",
+      now,
+      session,
+    });
+
+    expect(out?._id).toBeTruthy();
+    const filter = findOneAndUpdate.mock.calls[0]?.[0] as Record<string, unknown>;
+    expect(filter).toMatchObject({ tokenHash: "b".repeat(64), userId, purpose: "password_reset" });
+    expect(filter.usedAt).toEqual({ $exists: false });
+    expect(filter.invalidatedAt).toEqual({ $exists: false });
+    expect(filter.expiresAt).toEqual({ $gt: now });
+    expect(findOneAndUpdate.mock.calls[0]?.[2]).toMatchObject({ new: true });
+    expect(sessionFn).toHaveBeenCalledWith(session);
+  });
+
+  it("invalidateOutstandingTokensForUserInTransaction excludes consumed token id and uses session", async () => {
+    const { PasswordResetToken } = await import("../modules/password-reset/password-reset.model");
+    const { passwordResetTokenService } = await import("../modules/password-reset/password-reset.service");
+    const userId = new Types.ObjectId();
+    const excludeTokenId = new Types.ObjectId();
+    const now = new Date("2026-03-17T00:00:00.000Z");
+    const session = { id: "s4" } as unknown as import("mongoose").ClientSession;
+    const exec = vi.fn().mockResolvedValue({ modifiedCount: 2 });
+    const sessionFn = vi.fn().mockReturnValue({ exec });
+    const updateMany = vi.spyOn(PasswordResetToken, "updateMany").mockReturnValue({ session: sessionFn } as never);
+
+    const count = await passwordResetTokenService.invalidateOutstandingTokensForUserInTransaction({
+      userId,
+      purpose: "password_reset",
+      now,
+      session,
+      excludeTokenId,
+    });
+
+    expect(count).toBe(2);
+    expect(updateMany).toHaveBeenCalledWith(
+      {
+        userId,
+        purpose: "password_reset",
+        usedAt: { $exists: false },
+        invalidatedAt: { $exists: false },
+        expiresAt: { $gt: now },
+        _id: { $ne: excludeTokenId },
+      },
+      { $set: { invalidatedAt: now } },
+    );
+    expect(sessionFn).toHaveBeenCalledWith(session);
+  });
+
+  it("invalidateTokenById is best-effort and only invalidates active unused token", async () => {
+    const { PasswordResetToken } = await import("../modules/password-reset/password-reset.model");
+    const { passwordResetTokenService } = await import("../modules/password-reset/password-reset.service");
+    const tokenId = new Types.ObjectId();
+    const now = new Date("2026-03-17T00:00:00.000Z");
+    const exec = vi.fn().mockResolvedValue({ modifiedCount: 1 });
+    const updateOne = vi.spyOn(PasswordResetToken, "updateOne").mockReturnValue({ exec } as never);
+
+    const ok = await passwordResetTokenService.invalidateTokenById({ tokenId, now });
+    expect(ok).toBe(true);
+    expect(updateOne).toHaveBeenCalledWith(
+      { _id: tokenId, usedAt: { $exists: false }, invalidatedAt: { $exists: false } },
+      { $set: { invalidatedAt: now } },
+      undefined,
+    );
+  });

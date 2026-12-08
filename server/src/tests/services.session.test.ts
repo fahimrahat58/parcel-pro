@@ -62,7 +62,7 @@ describe("SessionService (P3-C remediation)", () => {
     });
     vi.spyOn(SessionFamily, "updateOne").mockReturnValue({ exec: vi.fn().mockResolvedValue({ matchedCount: 1 }) } as never);
 
-    const result = await sessionService.createSession({ userId, ip: "127.0.0.1", userAgent: "vitest" });
+    const result = await sessionService.createSession({ userId, role: "customer", ip: "127.0.0.1", userAgent: "vitest" });
 
     expect(result.tokens.refreshToken).toBeTruthy();
     expect(result.tokens.refreshTokenHash).toMatch(/^[a-f0-9]{64}$/);
@@ -199,7 +199,7 @@ describe("SessionService (P3-C remediation)", () => {
     } as never);
 
     await expect(
-      sessionService.createSession({ userId, tokenFamilyId: "fam-1" }),
+      sessionService.createSession({ userId, role: "customer", tokenFamilyId: "fam-1" }),
     ).rejects.toMatchObject({ code: "SESSION_FAMILY_USER_MISMATCH" });
   });
 

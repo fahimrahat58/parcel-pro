@@ -1,7 +1,6 @@
 import mongoose from "mongoose";
 import { createInterface } from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
-import { env } from "../config";
 import { connectDatabase, disconnectDatabase } from "../database/connect";
 import { User } from "../modules/users/user.model";
 import { AuditLog } from "../modules/audit/audit-log.model";

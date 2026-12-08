@@ -44,6 +44,7 @@ const envSchema = z.object({
   PASSWORD_RESET_URL_BASE: z.string().trim().url("PASSWORD_RESET_URL_BASE must be a valid URL"),
 
   // Google OAuth
+  // Google ID token audience for P3-F customer Google sign-in. No secret is required for ID token verification.
   GOOGLE_CLIENT_ID: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
   GOOGLE_CLIENT_SECRET: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
   GOOGLE_OAUTH_REDIRECT_URI: z.preprocess(emptyToUndefined, z.string().trim().url().optional()),
@@ -70,7 +71,29 @@ const envSchema = z.object({
   AUTH_RATE_LIMIT_MAX: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().default(10)),
 });
 
-const parsed = envSchema.safeParse(process.env);
+const parsed = envSchema
+  .superRefine((value, ctx) => {
+    const smtpConnectionFields = [value.SMTP_HOST, value.SMTP_PORT, value.SMTP_FROM] as const;
+    const smtpConnectionConfiguredCount = smtpConnectionFields.filter((v) => v !== undefined).length;
+    if (smtpConnectionConfiguredCount > 0 && smtpConnectionConfiguredCount < smtpConnectionFields.length) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["SMTP_HOST"],
+        message: "SMTP_HOST, SMTP_PORT, and SMTP_FROM must be configured together",
+      });
+    }
+
+    const hasUser = value.SMTP_USER !== undefined;
+    const hasPass = value.SMTP_PASS !== undefined;
+    if (hasUser !== hasPass) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["SMTP_USER"],
+        message: "SMTP_USER and SMTP_PASS must be configured together",
+      });
+    }
+  })
+  .safeParse(process.env);
 
 if (!parsed.success) {
   const issues = parsed.error.issues
@@ -81,3 +104,6 @@ if (!parsed.success) {
 
 export const env = parsed.data;
 export type Env = typeof env;
+
+export const isPasswordResetMailerConfigured = (value: Env = env): boolean =>
+  Boolean(value.SMTP_HOST && value.SMTP_PORT && value.SMTP_FROM);

@@ -5,8 +5,26 @@ import { requireTrustedOrigin } from "../../middlewares/origin";
 import { authRateLimiter } from "../../middlewares/rate-limit";
 import { validateRequest } from "../../middlewares/validate-request";
 import { asyncHandler } from "../../utils/asyncHandler";
-import { login, logout, logoutAll, me, refresh, register, staffLogin } from "./auth.controller";
-import { loginSchema, registerSchema, staffLoginSchema } from "./auth.validation";
+import {
+  forgotPassword,
+  googleLogin,
+  login,
+  logout,
+  logoutAll,
+  me,
+  refresh,
+  register,
+  resetPassword,
+  staffLogin,
+} from "./auth.controller";
+import {
+  forgotPasswordSchema,
+  googleLoginSchema,
+  loginSchema,
+  registerSchema,
+  resetPasswordSchema,
+  staffLoginSchema,
+} from "./auth.validation";
 
 export const authRouter = Router();
 
@@ -27,10 +45,31 @@ authRouter.post(
 );
 
 authRouter.post(
+  "/forgot-password",
+  authRateLimiter,
+  validateRequest({ body: forgotPasswordSchema }),
+  asyncHandler(forgotPassword),
+);
+
+authRouter.post(
+  "/reset-password",
+  authRateLimiter,
+  validateRequest({ body: resetPasswordSchema }),
+  asyncHandler(resetPassword),
+);
+
+authRouter.post(
   "/staff/login",
   authRateLimiter,
   validateRequest({ body: staffLoginSchema }),
   asyncHandler(staffLogin),
+);
+
+authRouter.post(
+  "/google",
+  authRateLimiter,
+  validateRequest({ body: googleLoginSchema }),
+  asyncHandler(googleLogin),
 );
 
 authRouter.post(

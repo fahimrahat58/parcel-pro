@@ -1,4 +1,4 @@
-﻿import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mongoose from "mongoose";
 
 /**
@@ -121,7 +121,7 @@ describeReplica("P3-C concurrency (real MongoDB replica set)", () => {
         tokenVersion: 0,
       });
 
-      const created = await sessionService.createSession({ userId: user._id });
+      const created = await sessionService.createSession({ userId: user._id, role: "customer" });
       const familyId = created.tokens.tokenFamilyId;
 
       await expect(sessionService.validateActiveSession(created.tokens.refreshToken)).resolves.toBeTruthy();
@@ -158,7 +158,7 @@ describeReplica("P3-C concurrency (real MongoDB replica set)", () => {
         tokenVersion: 0,
       });
 
-      const created = await sessionService.createSession({ userId: user._id });
+      const created = await sessionService.createSession({ userId: user._id, role: "customer" });
       const token = created.tokens.refreshToken;
 
       const validateUser = async ({ userId }: { userId: import("mongoose").Types.ObjectId }) => {
@@ -219,7 +219,7 @@ describeReplica("P3-C concurrency (real MongoDB replica set)", () => {
         tokenVersion: 0,
       });
 
-      const created = await sessionService.createSession({ userId: user._id });
+      const created = await sessionService.createSession({ userId: user._id, role: "customer" });
       const familyId = created.tokens.tokenFamilyId;
 
       const validateUser = async ({ userId }: { userId: import("mongoose").Types.ObjectId }) => {
@@ -265,7 +265,7 @@ describeReplica("P3-C concurrency (real MongoDB replica set)", () => {
         tokenVersion: 0,
       });
 
-      const created = await sessionService.createSession({ userId: user._id });
+      const created = await sessionService.createSession({ userId: user._id, role: "customer" });
       const familyId = created.tokens.tokenFamilyId;
       const oldToken = created.tokens.refreshToken;
 
@@ -377,6 +377,7 @@ describeReplica("P3-C concurrency (real MongoDB replica set)", () => {
             [
               {
                 userId: user._id,
+                role: "customer",
                 refreshTokenHash: "a".repeat(64),
                 tokenFamilyId: familyId,
                 expiresAt: new Date(Date.now() + 60_000),
