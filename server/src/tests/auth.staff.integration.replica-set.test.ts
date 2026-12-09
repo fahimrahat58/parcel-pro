@@ -184,10 +184,10 @@ describeReplica("P3-E admin/operator auth (real MongoDB replica set)", () => {
     expect(customerAsStaff.status).toBe(401);
     expect(customerAsStaff.body.error.message).toBe("Invalid email or password");
 
-    // Operator cannot authenticate as admin/staff-login-success path (operator is fail-closed by branch dependency)
+    // Operator without valid active branch cannot authenticate (fail closed).
     const operator = await request(app).post("/api/v1/auth/staff/login").send({ email: "operator@example.com", password });
     expect(operator.status).toBe(403);
-    expect(operator.body.error.code).toBe("OPERATOR_BRANCH_VALIDATION_UNAVAILABLE");
+    expect(operator.body.error.code).toBe("OPERATOR_BRANCH_INVALID");
     expect(operator.headers["set-cookie"]).toBeUndefined();
 
     const suspended = await request(app).post("/api/v1/auth/staff/login").send({ email: "suspended-admin@example.com", password });
@@ -199,29 +199,47 @@ describeReplica("P3-E admin/operator auth (real MongoDB replica set)", () => {
     expect(deactivated.body.error.code).toBe("ACCOUNT_NOT_ACTIVE");
   });
 
-  it("operator login is fail-closed when branch module/validation is unavailable (including when branchId is present) and ignores spoofed branch input", async () => {
+  it("operator login is fail-closed for missing/invalid/nonexistent/inactive branch and ignores spoofed branch input", async () => {
     const { hashPassword } = await import("../utils/password");
+    const { Branch } = await import("../modules/branches/branch.model");
     const password = "OperatorPass123!";
+    const activeBranch = await Branch.create({ name: "Dhaka Hub", code: "DHK-HUB-01", address: "Dhaka", isActive: true });
+    const inactiveBranch = await Branch.create({ name: "Old Hub", code: "OLD-HUB-01", address: "Dhaka", isActive: false });
+
     await createUser({ email: "op-no-branch@example.com", role: "operator", passwordHash: await hashPassword(password) });
-    await createUser({ email: "op-with-branch@example.com", role: "operator", passwordHash: await hashPassword(password), branchId: new mongoose.Types.ObjectId() });
+    await createUser({ email: "op-with-nonexistent-branch@example.com", role: "operator", passwordHash: await hashPassword(password), branchId: new mongoose.Types.ObjectId() });
+    await createUser({ email: "op-with-inactive-branch@example.com", role: "operator", passwordHash: await hashPassword(password), branchId: inactiveBranch._id });
+    await createUser({ email: "op-with-active-branch@example.com", role: "operator", passwordHash: await hashPassword(password), branchId: activeBranch._id });
 
     const noBranch = await request(app).post("/api/v1/auth/staff/login").send({ email: "op-no-branch@example.com", password });
     expect(noBranch.status).toBe(403);
-    expect(noBranch.body.error.code).toBe("OPERATOR_BRANCH_VALIDATION_UNAVAILABLE");
+    expect(noBranch.body.error.code).toBe("OPERATOR_BRANCH_REQUIRED");
     expect(noBranch.headers["set-cookie"]).toBeUndefined();
 
-    const withBranch = await request(app)
+    const nonexistent = await request(app)
       .post("/api/v1/auth/staff/login")
-      .send({ email: "op-with-branch@example.com", password, branchId: "000000000000000000000000", role: "admin" });
-    expect(withBranch.status).toBe(403);
-    expect(withBranch.body.error.code).toBe("OPERATOR_BRANCH_VALIDATION_UNAVAILABLE");
-    expect(withBranch.headers["set-cookie"]).toBeUndefined();
+      .send({ email: "op-with-nonexistent-branch@example.com", password, branchId: "000000000000000000000000", role: "admin" });
+    expect(nonexistent.status).toBe(403);
+    expect(nonexistent.body.error.code).toBe("OPERATOR_BRANCH_INVALID");
+    expect(nonexistent.headers["set-cookie"]).toBeUndefined();
 
-    // Suspended/deactivated operator also rejected (fail-closed / no auth).
-    await createUser({ email: "op-suspended@example.com", role: "operator", status: "suspended", passwordHash: await hashPassword(password), branchId: new mongoose.Types.ObjectId() });
+    const inactive = await request(app).post("/api/v1/auth/staff/login").send({ email: "op-with-inactive-branch@example.com", password });
+    expect(inactive.status).toBe(403);
+    expect(inactive.body.error.code).toBe("OPERATOR_BRANCH_INACTIVE");
+    expect(inactive.headers["set-cookie"]).toBeUndefined();
+
+    // Suspended operator remains blocked (no auth session issued).
+    await createUser({ email: "op-suspended@example.com", role: "operator", status: "suspended", passwordHash: await hashPassword(password), branchId: activeBranch._id });
     const suspended = await request(app).post("/api/v1/auth/staff/login").send({ email: "op-suspended@example.com", password });
     expect(suspended.status).toBe(403);
-    expect(suspended.body.error.code).toBe("OPERATOR_BRANCH_VALIDATION_UNAVAILABLE");
+    expect(suspended.body.error.code).toBe("ACCOUNT_NOT_ACTIVE");
+    expect(suspended.headers["set-cookie"]).toBeUndefined();
+
+    // Control: active operator + active branch succeeds.
+    const ok = await request(app).post("/api/v1/auth/staff/login").send({ email: "op-with-active-branch@example.com", password });
+    expect(ok.status).toBe(200);
+    expect(ok.body.data.user.role).toBe("operator");
+    expect(ok.body.data.user.branchId).toBe(String(activeBranch._id));
   });
 
   it("customer cannot use staff login; admin login is independent of branch module", async () => {

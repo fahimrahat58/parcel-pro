@@ -164,7 +164,7 @@ describeReplica("P3-C concurrency (real MongoDB replica set)", () => {
       const validateUser = async ({ userId }: { userId: import("mongoose").Types.ObjectId }) => {
         const { userService } = await import("../modules/users/user.service");
         const u = await userService.findById(userId);
-        if (!u || u.status !== "active") return { ok: false as const, reason: "account_missing" };
+        if (!u || u.status !== "active") return { ok: false as const, reason: "account_missing" as const };
         return { ok: true as const, user: u };
       };
       const results = await Promise.allSettled([
@@ -225,7 +225,7 @@ describeReplica("P3-C concurrency (real MongoDB replica set)", () => {
       const validateUser = async ({ userId }: { userId: import("mongoose").Types.ObjectId }) => {
         const { userService } = await import("../modules/users/user.service");
         const u = await userService.findById(userId);
-        if (!u || u.status !== "active") return { ok: false as const, reason: "account_missing" };
+        if (!u || u.status !== "active") return { ok: false as const, reason: "account_missing" as const };
         return { ok: true as const, user: u };
       };
       await Promise.allSettled([
@@ -273,7 +273,7 @@ describeReplica("P3-C concurrency (real MongoDB replica set)", () => {
       const validateUser = async ({ userId }: { userId: import("mongoose").Types.ObjectId }) => {
         const { userService } = await import("../modules/users/user.service");
         const u = await userService.findById(userId);
-        if (!u || u.status !== "active") return { ok: false as const, reason: "account_missing" };
+        if (!u || u.status !== "active") return { ok: false as const, reason: "account_missing" as const };
         return { ok: true as const, user: u };
       };
       const rotated = await sessionService.rotateSession({ refreshToken: oldToken, validateUser });

@@ -1,4 +1,4 @@
-﻿import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Types } from "mongoose";
 
 const setBaseEnv = () => {
@@ -169,6 +169,81 @@ describe("BranchService (P3-H.1)", () => {
     await expect(branchService.setStatus(new Types.ObjectId().toString(), true)).rejects.toMatchObject({
       statusCode: 404,
       code: "BRANCH_NOT_FOUND",
+    });
+  });
+
+
+  it("assertActiveBranchForOperatorAuth returns active branch and passes session", async () => {
+    const { Branch } = await import("../modules/branches/branch.model");
+    const { branchService } = await import("../modules/branches/branch.service");
+    const id = new Types.ObjectId();
+    const session = { id: "tx" } as never;
+
+    const exec = vi.fn().mockResolvedValue({ _id: id, code: "DHK", isActive: true });
+    const lean = vi.fn().mockReturnValue({ exec });
+    const sessionFn = vi.fn().mockReturnThis();
+    const select = vi.fn().mockReturnValue({ session: sessionFn, lean });
+    const spy = vi.spyOn(Branch, "findById").mockReturnValue({ select } as never);
+
+    const res = await branchService.assertActiveBranchForOperatorAuth(id.toString(), { session });
+    expect(spy).toHaveBeenCalled();
+    expect(select).toHaveBeenCalledWith(expect.stringContaining("code"));
+    expect(sessionFn).toHaveBeenCalledWith(session);
+    expect(res.isActive).toBe(true);
+  });
+
+  it("assertActiveBranchForOperatorAuth maps invalid id to OPERATOR_BRANCH_INVALID", async () => {
+    const { branchService } = await import("../modules/branches/branch.service");
+    await expect(branchService.assertActiveBranchForOperatorAuth("not-an-id")).rejects.toMatchObject({
+      statusCode: 403,
+      code: "OPERATOR_BRANCH_INVALID",
+    });
+  });
+
+  it("assertActiveBranchForOperatorAuth maps missing branch to OPERATOR_BRANCH_INVALID", async () => {
+    const { Branch } = await import("../modules/branches/branch.model");
+    const { branchService } = await import("../modules/branches/branch.service");
+
+    const exec = vi.fn().mockResolvedValue(null);
+    const lean = vi.fn().mockReturnValue({ exec });
+    const sessionFn = vi.fn().mockReturnValue({ lean });
+    const select = vi.fn().mockReturnValue({ lean, session: sessionFn });
+    vi.spyOn(Branch, "findById").mockReturnValue({ select } as never);
+
+    await expect(branchService.assertActiveBranchForOperatorAuth(new Types.ObjectId().toString())).rejects.toMatchObject({
+      statusCode: 403,
+      code: "OPERATOR_BRANCH_INVALID",
+    });
+  });
+
+  it("assertActiveBranchForOperatorAuth maps inactive branch to OPERATOR_BRANCH_INACTIVE", async () => {
+    const { Branch } = await import("../modules/branches/branch.model");
+    const { branchService } = await import("../modules/branches/branch.service");
+    const id = new Types.ObjectId();
+
+    const exec = vi.fn().mockResolvedValue({ _id: id, code: "DHK", isActive: false });
+    const lean = vi.fn().mockReturnValue({ exec });
+    const sessionFn = vi.fn().mockReturnValue({ lean });
+    const select = vi.fn().mockReturnValue({ lean, session: sessionFn });
+    vi.spyOn(Branch, "findById").mockReturnValue({ select } as never);
+
+    await expect(branchService.assertActiveBranchForOperatorAuth(id.toString())).rejects.toMatchObject({
+      statusCode: 403,
+      code: "OPERATOR_BRANCH_INACTIVE",
+    });
+  });
+
+  it("assertActiveBranchForOperatorAuth maps DB/lookup failure to OPERATOR_BRANCH_VALIDATION_UNAVAILABLE (fail closed)", async () => {
+    const { Branch } = await import("../modules/branches/branch.model");
+    const { branchService } = await import("../modules/branches/branch.service");
+
+    vi.spyOn(Branch, "findById").mockImplementation(() => {
+      throw new Error("db down");
+    });
+
+    await expect(branchService.assertActiveBranchForOperatorAuth(new Types.ObjectId().toString())).rejects.toMatchObject({
+      statusCode: 403,
+      code: "OPERATOR_BRANCH_VALIDATION_UNAVAILABLE",
     });
   });
 });

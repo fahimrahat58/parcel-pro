@@ -1,4 +1,4 @@
-﻿import { Types } from "mongoose";
+﻿import { Types, type ClientSession } from "mongoose";
 import { assertValidObjectId } from "../../utils/object-id";
 import { sanitizeText } from "../../utils/security";
 import { AuditLog } from "./audit-log.model";
@@ -25,6 +25,7 @@ export interface CreateAuditLogInput {
   metadata?: Record<string, unknown>;
   ip?: string;
   userAgent?: string;
+  session?: ClientSession;
 }
 
 export interface AuditLogQueryInput {
@@ -139,7 +140,7 @@ export class AuditLogService {
     // Explicit sanitization/allowlist-style redaction before persistence.
     const metadata = sanitizeAuditMetadata(input.metadata);
 
-    const doc = await AuditLog.create({
+    const payload = {
       action: input.action.trim(),
       ...(input.actorUserId ? { actorUserId: toOptionalObjectId(input.actorUserId, "actorUserId") } : {}),
       ...(input.actorRole ? { actorRole: input.actorRole } : {}),
@@ -150,7 +151,15 @@ export class AuditLogService {
       ...(metadata ? { metadata } : {}),
       ...(sanitizeText(input.ip, 128) ? { ip: sanitizeText(input.ip, 128) } : {}),
       ...(sanitizeText(input.userAgent, 512) ? { userAgent: sanitizeText(input.userAgent, 512) } : {}),
-    });
+    };
+
+    const doc = input.session
+      ? (await AuditLog.create([payload], { session: input.session }))[0]
+      : await AuditLog.create(payload);
+
+    if (!doc) {
+      throw new Error("Failed to create audit log");
+    }
 
     return doc.toObject() as IAuditLog & { _id: Types.ObjectId };
   }

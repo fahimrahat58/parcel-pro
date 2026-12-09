@@ -1,4 +1,4 @@
-﻿import { type FilterQuery, Types } from "mongoose";
+import { type ClientSession, type FilterQuery, Types } from "mongoose";
 import { HTTP_STATUS } from "../../constants/http-status";
 import { AppError } from "../../errors/AppError";
 import { assertValidObjectId } from "../../utils/object-id";
@@ -24,6 +24,10 @@ const toBranchId = (id: string | Types.ObjectId): Types.ObjectId =>
 
 const conflict = (code: string): AppError =>
   new AppError("Branch code already exists", HTTP_STATUS.CONFLICT, { code });
+
+export interface BranchServiceOptions {
+  session?: ClientSession;
+}
 
 export class BranchService {
   async create(input: CreateBranchInput): Promise<SafeBranchRecord> {
@@ -51,11 +55,11 @@ export class BranchService {
     }
   }
 
-  async findById(id: string | Types.ObjectId): Promise<SafeBranchRecord | null> {
-    return Branch.findById(toBranchId(id))
-      .select(SAFE_BRANCH_PROJECTION)
-      .lean<SafeBranchRecord>()
-      .exec();
+  async findById(id: string | Types.ObjectId, options: BranchServiceOptions = {}): Promise<SafeBranchRecord | null> {
+    const objectId = toBranchId(id);
+    const query = Branch.findById(objectId).select(SAFE_BRANCH_PROJECTION);
+    if (options.session) query.session(options.session);
+    return query.lean<SafeBranchRecord>().exec();
   }
 
   async list(filters: BranchListFilters, pagination: BranchPagination) {
@@ -140,6 +144,11 @@ export class BranchService {
     return updated;
   }
 
+  /**
+   * Legacy helper (not used by operator auth). Kept for P3-H.1 compatibility.
+   * P3-H.2 operator auth uses assertActiveBranchForOperatorAuth() for fail-closed,
+   * contract-specific validation.
+   */
   async assertActiveBranchExists(id: string | Types.ObjectId): Promise<SafeBranchRecord> {
     const branch = await this.findById(id);
     if (!branch || !branch.isActive) {
@@ -147,6 +156,56 @@ export class BranchService {
         code: "BRANCH_NOT_ACTIVE",
       });
     }
+    return branch;
+  }
+
+  /**
+   * Auth-facing branch validation for operator login/refresh/middleware.
+   * Fail-closed: invalid/missing/inactive branch or lookup failure denies access.
+   * Distinguishes assignment/validity states while keeping messages safe.
+   */
+  async assertActiveBranchForOperatorAuth(
+    id: string | Types.ObjectId,
+    options: BranchServiceOptions = {},
+  ): Promise<SafeBranchRecord> {
+    let objectId: Types.ObjectId;
+    try {
+      objectId = typeof id === "string" ? assertValidObjectId(id, "branchId") : id;
+    } catch (error) {
+      if (error instanceof AppError && error.code === "INVALID_ID") {
+        throw new AppError("Operator branch assignment is invalid", HTTP_STATUS.FORBIDDEN, {
+          code: "OPERATOR_BRANCH_INVALID",
+        });
+      }
+      throw new AppError("Operator branch validation is unavailable", HTTP_STATUS.FORBIDDEN, {
+        code: "OPERATOR_BRANCH_VALIDATION_UNAVAILABLE",
+      });
+    }
+
+    let branch: SafeBranchRecord | null;
+    try {
+      const query = Branch.findById(objectId).select(SAFE_BRANCH_PROJECTION);
+      if (options.session) query.session(options.session);
+      branch = await query.lean<SafeBranchRecord>().exec();
+    } catch {
+      // Fail closed without leaking DB/internal errors.
+      throw new AppError("Operator branch validation is unavailable", HTTP_STATUS.FORBIDDEN, {
+        code: "OPERATOR_BRANCH_VALIDATION_UNAVAILABLE",
+      });
+    }
+
+    if (!branch) {
+      throw new AppError("Operator branch assignment is invalid", HTTP_STATUS.FORBIDDEN, {
+        code: "OPERATOR_BRANCH_INVALID",
+      });
+    }
+
+    if (!branch.isActive) {
+      throw new AppError("Operator branch is inactive", HTTP_STATUS.FORBIDDEN, {
+        code: "OPERATOR_BRANCH_INACTIVE",
+      });
+    }
+
     return branch;
   }
 

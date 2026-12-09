@@ -39,11 +39,13 @@ export interface CreatedSessionResult {
 
 export type RotateSessionValidationResult =
   | { ok: true; user: import("../users/user.service").SafeUserRecord }
-  | { ok: false; reason: string };
+  | { ok: false; reason: "suspended" | "deactivated" | "account_missing" }
+  | { ok: false; reason: "app_error"; error: AppError };
 
 type RotateSessionOutcome =
   | { ok: true; result: CreatedSessionResult & { user: import("../users/user.service").SafeUserRecord } }
-  | { ok: false; code: "SESSION_FAMILY_REVOKED" | "REFRESH_TOKEN_REUSE_DETECTED" | "ACCOUNT_NOT_ACTIVE" | "INVALID_CREDENTIALS" };
+  | { ok: false; code: "SESSION_FAMILY_REVOKED" | "REFRESH_TOKEN_REUSE_DETECTED" | "ACCOUNT_NOT_ACTIVE" | "INVALID_CREDENTIALS" }
+  | { ok: false; code: "APP_ERROR"; error: AppError };
 
 export interface RotateSessionInput {
   refreshToken: string;
@@ -360,6 +362,9 @@ export class SessionService {
         const revokeReason: SessionRevokeReason =
           validation.reason === "suspended" ? "suspended" : validation.reason === "deactivated" ? "deactivated" : "admin_action";
         await this.revokeFamilyInTransaction(claimed.tokenFamilyId, revokeReason, now, session, claimed.userId);
+        if (validation.reason === "app_error") {
+          return { ok: false, code: "APP_ERROR", error: validation.error };
+        }
         return { ok: false, code: validation.reason === "account_missing" ? "INVALID_CREDENTIALS" : "ACCOUNT_NOT_ACTIVE" };
       }
 
@@ -399,6 +404,9 @@ export class SessionService {
       return { ok: true, result: { session: replacement.toObject() as IAuthSession & { _id: Types.ObjectId }, tokens, user: validation.user } };
     }).then((outcome) => {
       if (!outcome.ok) {
+        if (outcome.code === "APP_ERROR") {
+          throw outcome.error;
+        }
         if (outcome.code === "ACCOUNT_NOT_ACTIVE") {
           throw new AppError("Account is not active", HTTP_STATUS.FORBIDDEN, { code: "ACCOUNT_NOT_ACTIVE" });
         }

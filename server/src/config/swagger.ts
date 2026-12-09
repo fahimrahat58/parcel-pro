@@ -186,7 +186,7 @@
         tags: ["Auth"],
         summary: "Authenticate an admin or operator",
         description:
-          "Staff (admin/operator) login. Generic invalid-credential errors do not reveal account existence. Operator login is fail-closed until the real Branch module exists and validates the assigned branch exists and is active (a non-empty branchId is not sufficient). Sets HttpOnly refresh cookie and CSRF cookie; returns access token + safe user profile.",
+          "Staff (admin/operator) login. Generic invalid-credential errors do not reveal account existence. Admin login remains unchanged. Operator login is fail-closed and requires a stored branch assignment that references an existing active branch at authentication time. Missing assignment, invalid/nonexistent branch, inactive branch, or branch-validation unavailability is rejected with no session/tokens issued. Sets HttpOnly refresh cookie and CSRF cookie; returns access token + safe user profile.",
         requestBody: {
           required: true,
           content: {
@@ -212,7 +212,7 @@
           },
           "400": { description: "Validation error", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
           "401": { description: "Invalid credentials (generic)", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
-          "403": { description: "Account not active or operator branch validation unavailable", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Account not active or operator branch assignment/validation failure (missing, invalid, inactive, or unavailable)", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
           "429": { description: "Rate limited", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
           "503": { description: "DB/transactions unavailable", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
         },
@@ -311,7 +311,7 @@
         tags: ["Auth"],
         summary: "Rotate the refresh session",
         description:
-          "Requires a trusted `Origin`, the `pp_refresh` HttpOnly cookie, and the `X-CSRF-Token` header matching `pp_csrf`. The refresh token is read only from the cookie. Rotation is transactional and family replay detection applies: a replayed/revoked/expired token is rejected and may revoke the entire session family. New refresh and CSRF cookies are set on success.",
+          "Requires a trusted `Origin`, the `pp_refresh` HttpOnly cookie, and the `X-CSRF-Token` header matching `pp_csrf`. The refresh token is read only from the cookie. Rotation is transactional and family replay detection applies: a replayed/revoked/expired token is rejected and may revoke the entire session family. Operator refresh is fail-closed and revalidates that the operator's stored branch assignment references an existing active branch inside the rotation transaction; invalid/inactive/missing assignment or branch-validation unavailability denies rotation and no replacement tokens are issued. New refresh and CSRF cookies are set on success.",
         parameters: [{ $ref: "#/components/parameters/CsrfHeader" }],
         responses: {
           "200": {
@@ -337,7 +337,7 @@
             },
           },
           "403": {
-            description: "Untrusted Origin, CSRF failure, or inactive account",
+            description: "Untrusted Origin, CSRF failure, inactive account, or operator branch assignment/validation failure (missing, invalid, inactive, or unavailable)",
             content: {
               "application/json": {
                 schema: { $ref: "#/components/schemas/ErrorResponse" },

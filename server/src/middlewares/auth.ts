@@ -4,6 +4,7 @@ import { HTTP_STATUS } from "../constants/http-status";
 import { AppError } from "../errors/AppError";
 import { asyncHandler } from "../utils/asyncHandler";
 import { verifyAccessToken } from "../utils/jwt";
+import { branchService } from "../modules/branches/branch.service";
 import { userService, type SafeUserRecord } from "../modules/users/user.service";
 import { sessionService } from "../modules/sessions/session.service";
 
@@ -123,28 +124,24 @@ export const requireAdmin = (req: Request, _res: Response, next: NextFunction): 
   next();
 };
 
-export const requireOperator = (req: Request, _res: Response, next: NextFunction): void => {
-  if (!req.auth) {
-    next(authRequired());
-    return;
-  }
-  if (req.auth.role !== "operator") {
-    next(forbidden("Operator account required", "OPERATOR_ACCOUNT_REQUIRED"));
-    return;
-  }
+export const requireOperator = asyncHandler(
+  async (req: Request, _res: Response, next: NextFunction): Promise<void> => {
+    if (!req.auth) {
+      throw authRequired();
+    }
+    if (req.auth.role !== "operator") {
+      throw forbidden("Operator account required", "OPERATOR_ACCOUNT_REQUIRED");
+    }
 
-  // Fail closed: operator must have a stored branch assignment AND the real
-  // Branch module must validate that the branch exists and is active.
-  // Branch module is not implemented in P3-E, so operator access is denied.
-  if (!req.auth.user.branchId) {
-    next(forbidden("Operator branch assignment is required", "OPERATOR_BRANCH_REQUIRED"));
-    return;
-  }
+    // Fail closed: operator must have a stored branch assignment AND the real
+    // Branch module must validate that the branch exists and is active.
+    // Never trust branch from request body/query/params; use authenticated DB user context.
+    const branchId = req.auth.user.branchId;
+    if (!branchId) {
+      throw forbidden("Operator branch assignment is required", "OPERATOR_BRANCH_REQUIRED");
+    }
 
-  next(
-    forbidden(
-      "Operator access is unavailable until branch assignment is validated",
-      "OPERATOR_BRANCH_VALIDATION_UNAVAILABLE",
-    ),
-  );
-};
+    await branchService.assertActiveBranchForOperatorAuth(branchId);
+    next();
+  },
+);

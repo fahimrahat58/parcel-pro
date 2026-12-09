@@ -9,6 +9,7 @@ import { normalizeEmail } from "../../utils/security";
 import { runInTransaction } from "../../utils/mongo-transaction";
 import { env } from "../../config";
 import { auditLogService } from "../audit/audit-log.service";
+import { branchService } from "../branches/branch.service";
 import { sessionService } from "../sessions/session.service";
 import { userService, type SafeUserRecord } from "../users/user.service";
 import { passwordResetTokenService } from "../password-reset/password-reset.service";
@@ -699,22 +700,6 @@ export class AuthService {
       throw invalidCredentials();
     }
 
-    // Operator login is fail-closed until the real Branch module exists and can
-    // validate that the assigned branch exists and is active. A non-empty branchId
-    // is NOT sufficient. No fake Branch model/service/allow-list is created.
-    if (user.role === "operator") {
-      if (!user.branchId) {
-        await this.auditStaffLoginFailure(user._id, "operator_branch_missing", context);
-      } else {
-        await this.auditStaffLoginFailure(user._id, "operator_branch_validation_unavailable", context);
-      }
-      throw new AppError(
-        "Operator authentication is unavailable until branch assignment is validated",
-        HTTP_STATUS.FORBIDDEN,
-        { code: "OPERATOR_BRANCH_VALIDATION_UNAVAILABLE" },
-      );
-    }
-
     if (user.status !== "active") {
       // Do not create a session for suspended/deactivated accounts.
       await this.auditStaffLoginFailure(user._id, `status_${user.status}`, context);
@@ -736,6 +721,25 @@ export class AuthService {
       await userService.recordFailedLoginAttempt(user._id);
       await this.auditStaffLoginFailure(user._id, "bad_password", context);
       throw invalidCredentials();
+    }
+
+    // Operator login is fail-closed: require assigned branch and real active-branch validation.
+    // Credentials and account eligibility are verified first; no session/tokens are created before this passes.
+    if (user.role === "operator") {
+      if (!user.branchId) {
+        await this.auditStaffLoginFailure(user._id, "operator_branch_missing", context);
+        throw new AppError("Operator branch assignment is required", HTTP_STATUS.FORBIDDEN, {
+          code: "OPERATOR_BRANCH_REQUIRED",
+        });
+      }
+      try {
+        await branchService.assertActiveBranchForOperatorAuth(user.branchId);
+      } catch (error) {
+        const code =
+          error instanceof AppError ? (error.code ?? "operator_branch_invalid") : "operator_branch_validation_unavailable";
+        await this.auditStaffLoginFailure(user._id, `operator_branch_${String(code).toLowerCase()}`, context);
+        throw error;
+      }
     }
 
     const authenticatedUser = await userService.recordSuccessfulLogin(user._id);
@@ -816,11 +820,34 @@ export class AuthService {
             return { ok: false as const, reason: "account_missing" };
           }
 
-          // Operator refresh remains fail-closed until the real Branch module exists
-          // and can validate that the assigned branch exists and is active.
-          // A non-empty branchId alone is NOT sufficient.
+          // Operator refresh remains fail-closed: require assigned active branch.
+          // Validation runs inside the rotation transaction (session provided) and before
+          // replacement issuance. On failure the session service revokes the family and
+          // returns no replacement tokens.
           if (user.role === "operator") {
-            return { ok: false as const, reason: "account_missing" };
+            if (!user.branchId) {
+              return {
+                ok: false as const,
+                reason: "app_error" as const,
+                error: new AppError("Operator branch assignment is required", HTTP_STATUS.FORBIDDEN, {
+                  code: "OPERATOR_BRANCH_REQUIRED",
+                }),
+              };
+            }
+            try {
+              await branchService.assertActiveBranchForOperatorAuth(user.branchId, { session });
+            } catch (error) {
+              if (error instanceof AppError) {
+                return { ok: false as const, reason: "app_error" as const, error };
+              }
+              return {
+                ok: false as const,
+                reason: "app_error" as const,
+                error: new AppError("Operator branch validation is unavailable", HTTP_STATUS.FORBIDDEN, {
+                  code: "OPERATOR_BRANCH_VALIDATION_UNAVAILABLE",
+                }),
+              };
+            }
           }
 
           return { ok: true as const, user };
