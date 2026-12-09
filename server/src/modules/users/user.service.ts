@@ -94,11 +94,6 @@ export interface UserListPagination {
 const toObjectId = (id: string | Types.ObjectId): Types.ObjectId =>
   typeof id === "string" ? assertValidObjectId(id, "userId") : id;
 
-const toOptionalObjectId = (value: string | Types.ObjectId | undefined, fieldName: string) => {
-  if (value === undefined) return undefined;
-  return typeof value === "string" ? assertValidObjectId(value, fieldName) : value;
-};
-
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const isDuplicateKeyError = (error: unknown): boolean =>
@@ -149,7 +144,7 @@ const acquireAdminStatusLock = async (session: ClientSession): Promise<void> => 
 };
 
 const acquireUserAuthStateLock = async (userId: Types.ObjectId, session: ClientSession): Promise<void> => {
-  await acquireLock(${USER_AUTH_STATE_LOCK_PREFIX}, session, "AUTH_STATE_LOCK_MISSING");
+  await acquireLock(USER_AUTH_STATE_LOCK_PREFIX + String(userId), session, "AUTH_STATE_LOCK_MISSING");
 };
 
 const validateOperatorBranchAssignment = async (
@@ -170,6 +165,71 @@ export class UserService {
       .session(options.session ?? null)
       .lean<SafeUserRecord>()
       .exec();
+  }
+
+  async getAdminUserById(id: string | Types.ObjectId): Promise<SafeUserRecord> {
+    const user = await this.findById(id);
+    if (!user) throw this.notFound();
+    return user;
+  }
+
+  async listAdminUsers(
+    filters: UserListFilters,
+    pagination: UserListPagination,
+  ): Promise<{
+    items: SafeUserRecord[];
+    meta: {
+      page: number;
+      limit: number;
+      total: number;
+      pages: number;
+      sortBy: UserListPagination["sortBy"];
+      sortOrder: UserListPagination["sortOrder"];
+    };
+  }> {
+    const query: FilterQuery<IUser> = {};
+
+    if (filters.role) query.role = filters.role;
+    if (filters.status) query.status = filters.status;
+    if (filters.branchId) {
+      query.branchId = assertValidObjectId(filters.branchId, "branchId");
+    }
+
+    if (filters.search) {
+      const pattern = new RegExp(escapeRegex(filters.search.trim()), "i");
+      // Approved searchable fields only; escaped input prevents regex injection.
+      query.$or = [{ name: pattern }, { email: pattern }, { phone: pattern }];
+    }
+
+    const sortDirection: 1 | -1 = pagination.sortOrder === "asc" ? 1 : -1;
+    const sort: Record<string, 1 | -1> = {
+      [pagination.sortBy]: sortDirection,
+      _id: sortDirection,
+    };
+
+    const skip = (pagination.page - 1) * pagination.limit;
+    const [items, total] = await Promise.all([
+      User.find(query)
+        .select(SAFE_USER_PROJECTION)
+        .sort(sort)
+        .skip(skip)
+        .limit(pagination.limit)
+        .lean<SafeUserRecord[]>()
+        .exec(),
+      User.countDocuments(query).exec(),
+    ]);
+
+    return {
+      items,
+      meta: {
+        page: pagination.page,
+        limit: pagination.limit,
+        total,
+        pages: Math.ceil(total / pagination.limit) || 1,
+        sortBy: pagination.sortBy,
+        sortOrder: pagination.sortOrder,
+      },
+    };
   }
 
   async findByNormalizedEmail(

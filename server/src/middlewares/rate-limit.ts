@@ -27,3 +27,12 @@ export const authRateLimiter = rateLimit({
   legacyHeaders: false,
   message: rateLimitResponse,
 });
+
+export const trackingRateLimiter = rateLimit({
+  windowMs: env.TRACKING_RATE_LIMIT_WINDOW_MS,
+  limit: env.TRACKING_RATE_LIMIT_MAX,
+  statusCode: HTTP_STATUS.TOO_MANY_REQUESTS,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: rateLimitResponse,
+});

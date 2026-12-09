@@ -1,4 +1,4 @@
-﻿import request from "supertest";
+import request from "supertest";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Types } from "mongoose";
 
@@ -117,6 +117,9 @@ describe("Branch routes (P3-H.1)", () => {
     expect(res.body.success).toBe(true);
     expect(res.body.data.branch.code).toBe("DHK-MIR-01");
     expect(createSpy).toHaveBeenCalled();
+    const actorArg = createSpy.mock.calls[0]?.[1] as { actorUserId?: string; actorRole?: string } | undefined;
+    expect(actorArg?.actorRole).toBe("admin");
+    expect(typeof actorArg?.actorUserId).toBe("string");
   });
 
   it("returns validation error for invalid create payload / unknown field", async () => {

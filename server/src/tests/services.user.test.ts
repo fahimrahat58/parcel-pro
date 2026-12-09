@@ -165,6 +165,7 @@ describe("UserService (P3-C)", () => {
     const { SystemLock } = await import("../modules/system/system-lock.model");
     const { SessionFamily } = await import("../modules/sessions/session-family.model");
     const { AuthSession } = await import("../modules/sessions/session.model");
+    const { auditLogService } = await import("../modules/audit/audit-log.service");
     const { userService } = await import("../modules/users/user.service");
     const id = new Types.ObjectId();
 
@@ -190,6 +191,7 @@ describe("UserService (P3-C)", () => {
     } as never);
     const fam = vi.spyOn(SessionFamily, "updateMany").mockReturnValue({ exec: vi.fn().mockResolvedValue({ modifiedCount: 1 }) } as never);
     const sess = vi.spyOn(AuthSession, "updateMany").mockReturnValue({ exec: vi.fn().mockResolvedValue({ modifiedCount: 1 }) } as never);
+    vi.spyOn(auditLogService, "create").mockResolvedValue({} as never);
 
     await userService.updateAccountStatus(id, "suspended");
 

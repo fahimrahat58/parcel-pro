@@ -69,6 +69,11 @@ const envSchema = z.object({
     z.coerce.number().int().positive().default(900000),
   ),
   AUTH_RATE_LIMIT_MAX: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().default(10)),
+  TRACKING_RATE_LIMIT_WINDOW_MS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().positive().default(60000),
+  ),
+  TRACKING_RATE_LIMIT_MAX: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().default(20)),
 });
 
 const parsed = envSchema

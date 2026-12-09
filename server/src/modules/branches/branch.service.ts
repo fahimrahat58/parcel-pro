@@ -2,6 +2,8 @@ import { type ClientSession, type FilterQuery, Types } from "mongoose";
 import { HTTP_STATUS } from "../../constants/http-status";
 import { AppError } from "../../errors/AppError";
 import { assertValidObjectId } from "../../utils/object-id";
+import { auditLogService } from "../audit/audit-log.service";
+import { BRANCH_AUDIT_ACTIONS } from "./branch.audit";
 import { Branch } from "./branch.model";
 import type { IBranch, BranchListFilters, BranchPagination } from "./branch.interface";
 import type { CreateBranchInput, UpdateBranchInput } from "./branch.validation";
@@ -29,8 +31,25 @@ export interface BranchServiceOptions {
   session?: ClientSession;
 }
 
+export interface BranchActorContext {
+  actorUserId?: string | Types.ObjectId;
+  actorRole?: string;
+  ip?: string;
+  userAgent?: string;
+}
+
+const toAuditMetadata = (branch: SafeBranchRecord): Record<string, unknown> => ({
+  branchId: String(branch._id),
+  code: branch.code,
+  name: branch.name,
+  isActive: branch.isActive,
+  ...(branch.district !== undefined ? { district: branch.district } : {}),
+  ...(branch.area !== undefined ? { area: branch.area } : {}),
+  ...(branch.phone !== undefined ? { phone: branch.phone } : {}),
+});
+
 export class BranchService {
-  async create(input: CreateBranchInput): Promise<SafeBranchRecord> {
+  async create(input: CreateBranchInput, actor: BranchActorContext = {}): Promise<SafeBranchRecord> {
     try {
       const doc = await Branch.create({
         name: input.name,
@@ -48,6 +67,20 @@ export class BranchService {
           code: "BRANCH_CREATE_READBACK_FAILED",
         });
       }
+
+      await auditLogService.create({
+        action: BRANCH_AUDIT_ACTIONS.created,
+        ...(actor.actorUserId ? { actorUserId: actor.actorUserId } : {}),
+        ...(actor.actorRole ? { actorRole: actor.actorRole } : {}),
+        entityType: "branch",
+        entityId: safe._id,
+        branchId: safe._id,
+        summary: "Branch created",
+        metadata: toAuditMetadata(safe),
+        ...(actor.ip ? { ip: actor.ip } : {}),
+        ...(actor.userAgent ? { userAgent: actor.userAgent } : {}),
+      });
+
       return safe;
     } catch (error) {
       if (isDuplicateKeyError(error)) throw conflict("BRANCH_CODE_CONFLICT");
@@ -103,14 +136,37 @@ export class BranchService {
     };
   }
 
-  async update(id: string | Types.ObjectId, input: UpdateBranchInput): Promise<SafeBranchRecord> {
+  async update(
+    id: string | Types.ObjectId,
+    input: UpdateBranchInput,
+    actor: BranchActorContext = {},
+  ): Promise<SafeBranchRecord> {
     const update: Record<string, unknown> = {};
-    if (input.name !== undefined) update.name = input.name;
-    if (input.code !== undefined) update.code = input.code;
-    if (input.address !== undefined) update.address = input.address;
-    if (input.district !== undefined) update.district = input.district;
-    if (input.area !== undefined) update.area = input.area;
-    if (input.phone !== undefined) update.phone = input.phone;
+    const changedFields: string[] = [];
+    if (input.name !== undefined) {
+      update.name = input.name;
+      changedFields.push("name");
+    }
+    if (input.code !== undefined) {
+      update.code = input.code;
+      changedFields.push("code");
+    }
+    if (input.address !== undefined) {
+      update.address = input.address;
+      changedFields.push("address");
+    }
+    if (input.district !== undefined) {
+      update.district = input.district;
+      changedFields.push("district");
+    }
+    if (input.area !== undefined) {
+      update.area = input.area;
+      changedFields.push("area");
+    }
+    if (input.phone !== undefined) {
+      update.phone = input.phone;
+      changedFields.push("phone");
+    }
 
     try {
       const updated = await Branch.findByIdAndUpdate(
@@ -123,6 +179,23 @@ export class BranchService {
         .exec();
 
       if (!updated) throw this.notFound();
+
+      await auditLogService.create({
+        action: BRANCH_AUDIT_ACTIONS.updated,
+        ...(actor.actorUserId ? { actorUserId: actor.actorUserId } : {}),
+        ...(actor.actorRole ? { actorRole: actor.actorRole } : {}),
+        entityType: "branch",
+        entityId: updated._id,
+        branchId: updated._id,
+        summary: "Branch updated",
+        metadata: {
+          ...toAuditMetadata(updated),
+          changedFields,
+        },
+        ...(actor.ip ? { ip: actor.ip } : {}),
+        ...(actor.userAgent ? { userAgent: actor.userAgent } : {}),
+      });
+
       return updated;
     } catch (error) {
       if (isDuplicateKeyError(error)) throw conflict("BRANCH_CODE_CONFLICT");
@@ -130,7 +203,11 @@ export class BranchService {
     }
   }
 
-  async setStatus(id: string | Types.ObjectId, isActive: boolean): Promise<SafeBranchRecord> {
+  async setStatus(
+    id: string | Types.ObjectId,
+    isActive: boolean,
+    actor: BranchActorContext = {},
+  ): Promise<SafeBranchRecord> {
     const updated = await Branch.findByIdAndUpdate(
       toBranchId(id),
       { $set: { isActive } },
@@ -141,6 +218,23 @@ export class BranchService {
       .exec();
 
     if (!updated) throw this.notFound();
+
+    await auditLogService.create({
+      action: BRANCH_AUDIT_ACTIONS.statusChanged,
+      ...(actor.actorUserId ? { actorUserId: actor.actorUserId } : {}),
+      ...(actor.actorRole ? { actorRole: actor.actorRole } : {}),
+      entityType: "branch",
+      entityId: updated._id,
+      branchId: updated._id,
+      summary: "Branch status updated",
+      metadata: {
+        ...toAuditMetadata(updated),
+        newStatus: isActive ? "active" : "inactive",
+      },
+      ...(actor.ip ? { ip: actor.ip } : {}),
+      ...(actor.userAgent ? { userAgent: actor.userAgent } : {}),
+    });
+
     return updated;
   }
 

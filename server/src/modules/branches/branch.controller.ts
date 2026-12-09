@@ -2,7 +2,7 @@
 import { HTTP_STATUS } from "../../constants/http-status";
 import { AppError } from "../../errors/AppError";
 import { sendSuccess } from "../../utils/send-response";
-import { branchService, type SafeBranchRecord } from "./branch.service";
+import { branchService, type BranchActorContext, type SafeBranchRecord } from "./branch.service";
 import type {
   CreateBranchInput,
   ListBranchesQuery,
@@ -23,8 +23,15 @@ const toBranchDto = (branch: SafeBranchRecord) => ({
   updatedAt: branch.updatedAt,
 });
 
+const getActorContext = (req: Request): BranchActorContext => ({
+  ...(req.auth?.userId ? { actorUserId: req.auth.userId } : {}),
+  ...(req.auth?.role ? { actorRole: req.auth.role } : {}),
+  ...(req.ip ? { ip: req.ip } : {}),
+  ...(req.get("user-agent") ? { userAgent: req.get("user-agent") as string } : {}),
+});
+
 export const createBranch = async (req: Request, res: Response): Promise<void> => {
-  const branch = await branchService.create(req.body as CreateBranchInput);
+  const branch = await branchService.create(req.body as CreateBranchInput, getActorContext(req));
   sendSuccess(res, { branch: toBranchDto(branch) }, "Branch created", HTTP_STATUS.CREATED);
 };
 
@@ -66,13 +73,13 @@ export const getBranchById = async (req: Request, res: Response): Promise<void> 
 
 export const updateBranch = async (req: Request, res: Response): Promise<void> => {
   const id = (req.params as { id: string }).id;
-  const branch = await branchService.update(id, req.body as UpdateBranchInput);
+  const branch = await branchService.update(id, req.body as UpdateBranchInput, getActorContext(req));
   sendSuccess(res, { branch: toBranchDto(branch) }, "Branch updated", HTTP_STATUS.OK);
 };
 
 export const updateBranchStatus = async (req: Request, res: Response): Promise<void> => {
   const id = (req.params as { id: string }).id;
   const body = req.body as UpdateBranchStatusInput;
-  const branch = await branchService.setStatus(id, body.isActive);
+  const branch = await branchService.setStatus(id, body.isActive, getActorContext(req));
   sendSuccess(res, { branch: toBranchDto(branch) }, "Branch status updated", HTTP_STATUS.OK);
 };

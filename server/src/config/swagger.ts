@@ -20,6 +20,7 @@
         "Customer local authentication. Access tokens are returned in JSON as short-lived JWTs. Refresh and CSRF tokens are delivered only as cookies.",
     },
     { name: "Branches", description: "Admin-only branch management (P3-H.1)." },
+    { name: "AdminUsers", description: "Admin-only user management read endpoints (P3-H.3.2)." },
   ],
   paths: {
     "/health": {
@@ -561,7 +562,111 @@
           "404": { description: "Not found", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
         }
       }
-    }  },
+    },
+    "/admin/users": {
+      get: {
+        tags: ["AdminUsers"],
+        summary: "List users (admin only)",
+        description:
+          "Returns a paginated list of users for admin management. Requires an authenticated active admin (Bearer access token). Supports server-side filtering, safe escaped search (name/email/phone only), explicit sort fields, and bounded pagination. Responses contain only admin-safe user DTO fields; password hashes, tokens, sessions, reset tokens, Google secrets, lockout internals, tokenVersion and other security metadata are never exposed.",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "page", in: "query", schema: { type: "integer", minimum: 1, maximum: 10000, default: 1 } },
+          { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 20 } },
+          { name: "sortBy", in: "query", schema: { type: "string", enum: ["createdAt", "updatedAt", "name", "email", "role", "status", "lastLoginAt"], default: "createdAt" } },
+          { name: "sortOrder", in: "query", schema: { type: "string", enum: ["asc", "desc"], default: "desc" } },
+          { name: "role", in: "query", schema: { type: "string", enum: ["customer", "operator", "admin"] } },
+          { name: "status", in: "query", schema: { type: "string", enum: ["active", "suspended", "deactivated"] } },
+          { name: "branchId", in: "query", schema: { type: "string", pattern: "^[a-fA-F0-9]{24}$" }, description: "Filter by operator branch ObjectId" },
+          { name: "search", in: "query", schema: { type: "string", minLength: 1, maxLength: 120 }, description: "Safe case-insensitive search across approved fields: name, email, phone" }
+        ],
+        responses: {
+          "200": { description: "Users retrieved", content: { "application/json": { schema: { $ref: "#/components/schemas/AdminUserListResponse" } } } },
+          "400": { description: "Invalid query / unknown field / invalid ObjectId", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Admin account required", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/admin/users/staff": {
+      post: {
+        tags: ["AdminUsers"],
+        summary: "Create staff user (admin only)",
+        description:
+          "Creates an operator/admin account using the existing admin-managed user flow. Requires an authenticated active admin. Only operator/admin roles are allowed. Operator requires an existing active branchId; admin must not receive branchId. Password is hashed server-side (never returned). Returns only the admin-safe user DTO.",
+        security: [{ bearerAuth: [] }],
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/CreateStaffUserRequest" } } } },
+        responses: {
+          "201": { description: "Staff user created", content: { "application/json": { schema: { $ref: "#/components/schemas/AdminUserResponse" } } } },
+          "400": { description: "Validation error / invalid branchId / admin branch rejected", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Admin account required / operator branch invalid or inactive", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "404": { description: "Branch not found (operator branch)", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "409": { description: "Email already exists", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/admin/users/{id}": {
+      get: {
+        tags: ["AdminUsers"],
+        summary: "Get user by id (admin only)",
+        description:
+          "Returns a single user for admin management. Requires an authenticated active admin (Bearer access token). The :id param is validated as an ObjectId before database access. Returns a standard not-found error when the user does not exist. Response contains only admin-safe user DTO fields; sensitive/internal auth fields are never exposed.",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[a-fA-F0-9]{24}$" } }
+        ],
+        responses: {
+          "200": { description: "User retrieved", content: { "application/json": { schema: { $ref: "#/components/schemas/AdminUserResponse" } } } },
+          "400": { description: "Invalid user id", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Admin account required", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "404": { description: "User not found", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/admin/users/{id}/status": {
+      patch: {
+        tags: ["AdminUsers"],
+        summary: "Update user status (admin only)",
+        description:
+          "Updates a user's account status (active/suspended/deactivated). Requires an authenticated active admin. Preserves last-active-admin protection, operator-reactivation active-branch guard, per-user auth-state locking, tokenVersion invalidation, and transactional session/family revocation for security-sensitive changes. Reactivation does not resurrect old sessions. Returns only the admin-safe user DTO.",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[a-fA-F0-9]{24}$" } }
+        ],
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/UpdateUserStatusRequest" } } } },
+        responses: {
+          "200": { description: "User status updated", content: { "application/json": { schema: { $ref: "#/components/schemas/AdminUserResponse" } } } },
+          "400": { description: "Validation error / invalid id / invalid status", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Admin account required / operator branch required or inactive for reactivation", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "404": { description: "User not found", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "409": { description: "Last active admin cannot be suspended/deactivated", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/admin/users/{id}/branch": {
+      patch: {
+        tags: ["AdminUsers"],
+        summary: "Assign operator branch (admin only)",
+        description:
+          "Reassigns an operator to an existing active branch. Requires an authenticated active admin. Only operator accounts may be reassigned. Same-branch assignment is a no-op. Real reassignment bumps tokenVersion and revokes active sessions/families in the same transaction. Returns only the admin-safe user DTO.",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[a-fA-F0-9]{24}$" } }
+        ],
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/AssignOperatorBranchRequest" } } } },
+        responses: {
+          "200": { description: "Operator branch updated", content: { "application/json": { schema: { $ref: "#/components/schemas/AdminUserResponse" } } } },
+          "400": { description: "Validation error / invalid id / invalid branchId", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Admin account required / branch inactive", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "404": { description: "User or branch not found", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "409": { description: "Target is not an operator", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
   components: {
     securitySchemes: {
       bearerAuth: {
@@ -754,6 +859,92 @@
         },
         required: ["success", "message", "data"],
       },
+      AdminUser: {
+        type: "object",
+        description: "Admin-safe user DTO. Excludes passwordHash, Google internals/secrets, tokenVersion, refresh/session/reset tokens, lockout internals, and other security metadata.",
+        properties: {
+          id: { type: "string", example: "65f1f2f3f4f5f6f7f8f9f0a1" },
+          name: { type: "string", example: "Ayesha Rahman" },
+          email: { type: "string", format: "email", example: "ayesha@example.com" },
+          phone: { type: "string", example: "+8801700000000" },
+          role: { type: "string", enum: ["customer", "operator", "admin"], example: "operator" },
+          status: { type: "string", enum: ["active", "suspended", "deactivated"], example: "active" },
+          branchId: { type: "string", example: "65f1f2f3f4f5f6f7f8f9f0b2" },
+          authProviders: { type: "array", items: { type: "string", enum: ["local", "google"] }, example: ["local"] },
+          isEmailVerified: { type: "boolean", example: false },
+          mustChangePassword: { type: "boolean", example: false },
+          lastLoginAt: { type: "string", format: "date-time" },
+          createdAt: { type: "string", format: "date-time" },
+          updatedAt: { type: "string", format: "date-time" }
+        },
+        required: ["id", "name", "email", "role", "status", "authProviders", "isEmailVerified", "mustChangePassword", "createdAt", "updatedAt"]
+      },
+      AdminUserResponse: {
+        type: "object",
+        properties: {
+          success: { type: "boolean", example: true },
+          message: { type: "string", example: "User retrieved" },
+          data: { type: "object", properties: { user: { $ref: "#/components/schemas/AdminUser" } }, required: ["user"] }
+        },
+        required: ["success", "message", "data"]
+      },
+      AdminUserListResponse: {
+        type: "object",
+        properties: {
+          success: { type: "boolean", example: true },
+          message: { type: "string", example: "Users retrieved" },
+          data: {
+            type: "object",
+            properties: {
+              items: { type: "array", items: { $ref: "#/components/schemas/AdminUser" } },
+              meta: {
+                type: "object",
+                properties: {
+                  page: { type: "integer", example: 1 },
+                  limit: { type: "integer", example: 20 },
+                  total: { type: "integer", example: 42 },
+                  pages: { type: "integer", example: 3 },
+                  sortBy: { type: "string", example: "createdAt" },
+                  sortOrder: { type: "string", enum: ["asc", "desc"], example: "desc" }
+                },
+                required: ["page", "limit", "total", "pages", "sortBy", "sortOrder"]
+              }
+            },
+            required: ["items", "meta"]
+          }
+        },
+        required: ["success", "message", "data"]
+      },
+      CreateStaffUserRequest: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          name: { type: "string", minLength: 2, maxLength: 100, example: "Operator One" },
+          email: { type: "string", format: "email", maxLength: 254, example: "operator@example.com" },
+          phone: { type: "string", minLength: 5, maxLength: 30, example: "+8801700000000" },
+          role: { type: "string", enum: ["operator", "admin"], example: "operator" },
+          branchId: { type: "string", pattern: "^[a-fA-F0-9]{24}$", description: "Required when role=operator; must be omitted for admin" },
+          password: { type: "string", minLength: 8, maxLength: 128, example: "StrongPass123!" },
+          mustChangePassword: { type: "boolean", default: true, example: true }
+        },
+        required: ["name", "email", "role", "password"]
+      },
+      UpdateUserStatusRequest: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          status: { type: "string", enum: ["active", "suspended", "deactivated"], example: "suspended" }
+        },
+        required: ["status"]
+      },
+      AssignOperatorBranchRequest: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          branchId: { type: "string", pattern: "^[a-fA-F0-9]{24}$", example: "65f1f2f3f4f5f6f7f8f9f0b2" }
+        },
+        required: ["branchId"]
+      },
       BranchListResponse: {
         type: "object",
         properties: {
@@ -851,6 +1042,6 @@
         required: ["success", "error"],
       },
     },
+    },
   },
 };
-

@@ -31,10 +31,12 @@ beforeEach(() => {
 });
 
 describe("BranchService (P3-H.1)", () => {
-  it("creates a branch and returns safe readback", async () => {
+  it("creates a branch, returns safe readback, and writes create audit", async () => {
     const { Branch } = await import("../modules/branches/branch.model");
+    const { auditLogService } = await import("../modules/audit/audit-log.service");
     const { branchService } = await import("../modules/branches/branch.service");
     const id = new Types.ObjectId();
+    const actorId = new Types.ObjectId();
 
     vi.spyOn(Branch, "create").mockResolvedValue({ _id: id } as never);
     const findSpy = vi.spyOn(branchService, "findById").mockResolvedValue({
@@ -42,26 +44,52 @@ describe("BranchService (P3-H.1)", () => {
       name: "Dhaka Mirpur",
       code: "DHK-MIR-01",
       address: "Mirpur",
+      district: "Dhaka",
       isActive: true,
       createdAt: new Date(),
       updatedAt: new Date(),
     } as never);
+    const auditSpy = vi.spyOn(auditLogService, "create").mockResolvedValue({} as never);
 
-    const result = await branchService.create({ name: "Dhaka Mirpur", code: "DHK-MIR-01", address: "Mirpur" } as never);
+    const result = await branchService.create(
+      { name: "Dhaka Mirpur", code: "DHK-MIR-01", address: "Mirpur", district: "Dhaka" } as never,
+      { actorUserId: actorId, actorRole: "admin", ip: "127.0.0.1", userAgent: "vitest" },
+    );
+
     expect((Branch.create as unknown as ReturnType<typeof vi.fn>).mock.calls[0]?.[0]).toMatchObject({ code: "DHK-MIR-01" });
     expect(findSpy).toHaveBeenCalledWith(id);
     expect(result.code).toBe("DHK-MIR-01");
+    expect(auditSpy).toHaveBeenCalledWith(expect.objectContaining({
+      action: "branch.created",
+      actorUserId: actorId,
+      actorRole: "admin",
+      entityType: "branch",
+      entityId: id,
+      branchId: id,
+      ip: "127.0.0.1",
+      userAgent: "vitest",
+      metadata: expect.objectContaining({
+        branchId: String(id),
+        code: "DHK-MIR-01",
+        name: "Dhaka Mirpur",
+        isActive: true,
+        district: "Dhaka",
+      }),
+    }));
   });
 
-  it("maps duplicate code on create to 409 BRANCH_CODE_CONFLICT", async () => {
+  it("maps duplicate code on create to 409 BRANCH_CODE_CONFLICT and does not audit", async () => {
     const { Branch } = await import("../modules/branches/branch.model");
+    const { auditLogService } = await import("../modules/audit/audit-log.service");
     const { branchService } = await import("../modules/branches/branch.service");
+    const auditSpy = vi.spyOn(auditLogService, "create").mockResolvedValue({} as never);
 
     vi.spyOn(Branch, "create").mockRejectedValue({ code: 11000 });
 
     await expect(
-      branchService.create({ name: "A", code: "DHK", address: "Addr" } as never),
+      branchService.create({ name: "A", code: "DHK", address: "Addr" } as never, { actorUserId: "u1", actorRole: "admin" }),
     ).rejects.toMatchObject({ statusCode: 409, code: "BRANCH_CODE_CONFLICT" });
+    expect(auditSpy).not.toHaveBeenCalled();
   });
 
   it("findById uses safe projection and returns null when missing", async () => {
@@ -110,9 +138,46 @@ describe("BranchService (P3-H.1)", () => {
     expect(result.meta).toMatchObject({ page: 2, limit: 10, total: 1, totalPages: 1, sortBy: "code", sortOrder: "asc" });
   });
 
-  it("updates branch and throws BRANCH_NOT_FOUND when missing", async () => {
+  it("updates branch and writes update audit with changed fields", async () => {
     const { Branch } = await import("../modules/branches/branch.model");
+    const { auditLogService } = await import("../modules/audit/audit-log.service");
     const { branchService } = await import("../modules/branches/branch.service");
+    const id = new Types.ObjectId();
+    const actorId = new Types.ObjectId();
+
+    const exec = vi.fn().mockResolvedValue({ _id: id, name: "Updated", code: "DHK-MIR-01", address: "Addr", isActive: true });
+    const lean = vi.fn().mockReturnValue({ exec });
+    const select = vi.fn().mockReturnValue({ lean });
+    vi.spyOn(Branch, "findByIdAndUpdate").mockReturnValue({ select } as never);
+    const auditSpy = vi.spyOn(auditLogService, "create").mockResolvedValue({} as never);
+
+    const res = await branchService.update(
+      id.toString(),
+      { name: "Updated", code: "DHK-MIR-01" } as never,
+      { actorUserId: actorId, actorRole: "admin", ip: "127.0.0.1", userAgent: "vitest" },
+    );
+
+    expect(res.name).toBe("Updated");
+    expect(auditSpy).toHaveBeenCalledWith(expect.objectContaining({
+      action: "branch.updated",
+      actorUserId: actorId,
+      actorRole: "admin",
+      entityType: "branch",
+      entityId: id,
+      branchId: id,
+      metadata: expect.objectContaining({
+        branchId: String(id),
+        code: "DHK-MIR-01",
+        changedFields: ["name", "code"],
+      }),
+    }));
+  });
+
+  it("updates branch and throws BRANCH_NOT_FOUND when missing (no audit)", async () => {
+    const { Branch } = await import("../modules/branches/branch.model");
+    const { auditLogService } = await import("../modules/audit/audit-log.service");
+    const { branchService } = await import("../modules/branches/branch.service");
+    const auditSpy = vi.spyOn(auditLogService, "create").mockResolvedValue({} as never);
 
     const exec = vi.fn().mockResolvedValue(null);
     const lean = vi.fn().mockReturnValue({ exec });
@@ -123,11 +188,14 @@ describe("BranchService (P3-H.1)", () => {
       statusCode: 404,
       code: "BRANCH_NOT_FOUND",
     });
+    expect(auditSpy).not.toHaveBeenCalled();
   });
 
-  it("maps duplicate code on update to 409", async () => {
+  it("maps duplicate code on update to 409 and does not audit", async () => {
     const { Branch } = await import("../modules/branches/branch.model");
+    const { auditLogService } = await import("../modules/audit/audit-log.service");
     const { branchService } = await import("../modules/branches/branch.service");
+    const auditSpy = vi.spyOn(auditLogService, "create").mockResolvedValue({} as never);
 
     const exec = vi.fn().mockRejectedValue({ code: 11000 });
     const lean = vi.fn().mockReturnValue({ exec });
@@ -138,28 +206,43 @@ describe("BranchService (P3-H.1)", () => {
       statusCode: 409,
       code: "BRANCH_CODE_CONFLICT",
     });
+    expect(auditSpy).not.toHaveBeenCalled();
   });
 
-  it("activates/deactivates branch via setStatus", async () => {
+  it("activates/deactivates branch via setStatus and writes status audit", async () => {
     const { Branch } = await import("../modules/branches/branch.model");
+    const { auditLogService } = await import("../modules/audit/audit-log.service");
     const { branchService } = await import("../modules/branches/branch.service");
     const id = new Types.ObjectId();
+    const actorId = new Types.ObjectId();
 
-    const exec = vi.fn().mockResolvedValue({ _id: id, code: "X", isActive: false });
+    const exec = vi.fn().mockResolvedValue({ _id: id, code: "X", name: "X", address: "A", isActive: false });
     const lean = vi.fn().mockReturnValue({ exec });
     const select = vi.fn().mockReturnValue({ lean });
     const spy = vi.spyOn(Branch, "findByIdAndUpdate").mockReturnValue({ select } as never);
+    const auditSpy = vi.spyOn(auditLogService, "create").mockResolvedValue({} as never);
 
-    const res = await branchService.setStatus(id.toString(), false);
+    const res = await branchService.setStatus(id.toString(), false, { actorUserId: actorId, actorRole: "admin" });
     expect(spy).toHaveBeenCalled();
     const updateArg = spy.mock.calls[0]?.[1] as { $set: { isActive: boolean } };
     expect(updateArg.$set.isActive).toBe(false);
     expect(res.isActive).toBe(false);
+    expect(auditSpy).toHaveBeenCalledWith(expect.objectContaining({
+      action: "branch.status_changed",
+      actorUserId: actorId,
+      actorRole: "admin",
+      entityType: "branch",
+      entityId: id,
+      branchId: id,
+      metadata: expect.objectContaining({ isActive: false, newStatus: "inactive", code: "X" }),
+    }));
   });
 
-  it("setStatus throws BRANCH_NOT_FOUND when missing", async () => {
+  it("setStatus throws BRANCH_NOT_FOUND when missing (no audit)", async () => {
     const { Branch } = await import("../modules/branches/branch.model");
+    const { auditLogService } = await import("../modules/audit/audit-log.service");
     const { branchService } = await import("../modules/branches/branch.service");
+    const auditSpy = vi.spyOn(auditLogService, "create").mockResolvedValue({} as never);
 
     const exec = vi.fn().mockResolvedValue(null);
     const lean = vi.fn().mockReturnValue({ exec });
@@ -170,6 +253,25 @@ describe("BranchService (P3-H.1)", () => {
       statusCode: 404,
       code: "BRANCH_NOT_FOUND",
     });
+    expect(auditSpy).not.toHaveBeenCalled();
+  });
+
+  it("propagates audit write failure (consistent with auditLogService/create call path)", async () => {
+    const { Branch } = await import("../modules/branches/branch.model");
+    const { auditLogService } = await import("../modules/audit/audit-log.service");
+    const { branchService } = await import("../modules/branches/branch.service");
+    const id = new Types.ObjectId();
+
+    vi.spyOn(Branch, "create").mockResolvedValue({ _id: id } as never);
+    vi.spyOn(branchService, "findById").mockResolvedValue({
+      _id: id, name: "Dhaka Mirpur", code: "DHK-MIR-01", address: "Mirpur", isActive: true,
+      createdAt: new Date(), updatedAt: new Date(),
+    } as never);
+    vi.spyOn(auditLogService, "create").mockRejectedValue(new Error("audit down"));
+
+    await expect(
+      branchService.create({ name: "Dhaka Mirpur", code: "DHK-MIR-01", address: "Mirpur" } as never, { actorUserId: "u1", actorRole: "admin" }),
+    ).rejects.toThrow("audit down");
   });
 
 

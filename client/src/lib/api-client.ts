@@ -1,80 +1,113 @@
-﻿export type ApiErrorPayload = {
+export type ApiErrorPayload = {
   success: false;
-  message: string;
-  details?: unknown;
+  error?: { code?: string; message?: string; details?: unknown };
+  message?: string;
 };
 
 export class ApiClientError extends Error {
-  public readonly status: number;
-  public readonly details?: unknown;
+  readonly status: number;
+  readonly code?: string;
+  readonly details?: unknown;
 
-  constructor(message: string, status: number, details?: unknown) {
+  constructor(message: string, status: number, code?: string, details?: unknown) {
     super(message);
     this.name = "ApiClientError";
     this.status = status;
+    this.code = code;
     this.details = details;
   }
 }
 
-const getApiBaseUrl = (): string => {
-  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
-  if (!baseUrl) {
-    throw new Error("NEXT_PUBLIC_API_BASE_URL is not configured.");
+export function getApiBaseUrl(): string {
+  return (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:5000/api/v1").replace(/\/$/, "");
+}
+
+export function getCsrfCookieName(): string {
+  return process.env.NEXT_PUBLIC_CSRF_COOKIE_NAME || "pp_csrf";
+}
+
+export function readCookie(name: string): string | undefined {
+  if (typeof document === "undefined") return undefined;
+  const parts = document.cookie ? document.cookie.split("; ") : [];
+  for (const part of parts) {
+    const [k, ...rest] = part.split("=");
+    if (k === name) return decodeURIComponent(rest.join("="));
   }
-  return baseUrl.replace(/\/$/, "");
-};
+  return undefined;
+}
 
 type RequestOptions = Omit<RequestInit, "body"> & {
   body?: unknown;
+  accessToken?: string | null;
+  skipAuthRefresh?: boolean;
 };
 
-async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-  const url = `${getApiBaseUrl()}${path.startsWith("/") ? path : `/${path}`}`;
-  const headers = new Headers(options.headers);
+let accessTokenGetter: (() => string | null) | null = null;
+let accessTokenSetter: ((token: string | null) => void) | null = null;
+let refreshHandler: (() => Promise<string | null>) | null = null;
+let onUnauthorized: (() => void) | null = null;
 
-  if (options.body !== undefined && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
+export const authTokenBridge = {
+  setGetter(fn: () => string | null) { accessTokenGetter = fn; },
+  setSetter(fn: (token: string | null) => void) { accessTokenSetter = fn; },
+  setRefreshHandler(fn: () => Promise<string | null>) { refreshHandler = fn; },
+  setOnUnauthorized(fn: () => void) { onUnauthorized = fn; },
+  getAccessToken() { return accessTokenGetter?.() ?? null; },
+  setAccessToken(token: string | null) { accessTokenSetter?.(token); },
+};
+
+function extractError(payload: unknown, status: number): ApiClientError {
+  if (payload && typeof payload === "object") {
+    const p = payload as ApiErrorPayload;
+    const message = p.error?.message || p.message || `Request failed (${status})`;
+    return new ApiClientError(message, status, p.error?.code, p.error?.details);
   }
+  if (typeof payload === "string" && payload) return new ApiClientError(payload, status);
+  return new ApiClientError(`Request failed (${status})`, status);
+}
 
-  const response = await fetch(url, {
-    ...options,
+async function parsePayload(response: Response): Promise<unknown> {
+  const contentType = response.headers.get("content-type") ?? "";
+  if (contentType.includes("application/json")) return response.json();
+  const text = await response.text();
+  return text || null;
+}
+
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { body, accessToken, skipAuthRefresh, ...init } = options;
+  const url = `${getApiBaseUrl()}${path.startsWith("/") ? path : `/${path}`}`;
+  const headers = new Headers(init.headers);
+  if (body !== undefined && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const token = accessToken !== undefined ? accessToken : accessTokenGetter?.() ?? null;
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+
+  const doFetch = () => fetch(url, {
+    ...init,
     headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    credentials: "include",
   });
 
-  const contentType = response.headers.get("content-type") ?? "";
-  const isJson = contentType.includes("application/json");
-  const payload: unknown = isJson ? await response.json() : await response.text();
+  let response = await doFetch();
+  let payload = await parsePayload(response);
 
-  if (!response.ok) {
-    if (isJson && typeof payload === "object" && payload !== null) {
-      const maybeError = payload as Partial<ApiErrorPayload>;
-      throw new ApiClientError(
-        maybeError.message ?? "Request failed",
-        response.status,
-        maybeError.details,
-      );
+  if (response.status === 401 && !skipAuthRefresh && refreshHandler) {
+    const refreshed = await refreshHandler();
+    if (refreshed) {
+      headers.set("Authorization", `Bearer ${refreshed}`);
+      response = await doFetch();
+      payload = await parsePayload(response);
+    } else {
+      onUnauthorized?.();
     }
-    throw new ApiClientError(
-      typeof payload === "string" && payload ? payload : "Request failed",
-      response.status,
-    );
   }
 
+  if (!response.ok) throw extractError(payload, response.status);
   return payload as T;
 }
 
 export const apiClient = {
-  get<T>(path: string, options?: RequestOptions): Promise<T> {
-    return request<T>(path, { ...options, method: "GET" });
-  },
-  post<T>(path: string, body?: unknown, options?: RequestOptions): Promise<T> {
-    return request<T>(path, { ...options, method: "POST", body });
-  },
-  patch<T>(path: string, body?: unknown, options?: RequestOptions): Promise<T> {
-    return request<T>(path, { ...options, method: "PATCH", body });
-  },
-  delete<T>(path: string, options?: RequestOptions): Promise<T> {
-    return request<T>(path, { ...options, method: "DELETE" });
-  },
+  get<T>(path: string, options?: RequestOptions) { return request<T>(path, { ...options, method: "GET" }); },
+  post<T>(path: string, body?: unknown, options?: RequestOptions) { return request<T>(path, { ...options, method: "POST", body }); },
+  patch<T>(path: string, body?: unknown, options?: RequestOptions) { return request<T>(path, { ...options, method: "PATCH", body }); },
 };

@@ -80,7 +80,7 @@ maybe("P3-D session-bound access tokens + refresh/suspension races (real MongoDB
     ({ sessionService } = await import("../modules/sessions/session.service"));
     ({ signAccessToken, verifyAccessToken } = await import("../utils/jwt"));
 
-    await mongoose.connect(replicaUri as string);
+    await mongoose.connect(replicaUri as string, { serverSelectionTimeoutMS: 5000 });
     const dbName = mongoose.connection.db?.databaseName;
     if (!dbName || !/test/i.test(dbName)) {
       throw new Error(`Refusing to run destructive integration tests against non-test database "${dbName ?? "unknown"}".`);
@@ -90,7 +90,9 @@ maybe("P3-D session-bound access tokens + refresh/suspension races (real MongoDB
   });
 
   afterAll(async () => {
-    await mongoose.disconnect();
+    if (mongoose.connection.readyState !== 0) {
+      await mongoose.disconnect();
+    }
   });
 
   beforeEach(async () => {
