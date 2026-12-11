@@ -1,4 +1,4 @@
-import { z } from "zod";
+﻿import { z } from "zod";
 
 export const emailSchema = z.string().trim().min(1, "Email is required").email("Enter a valid email").max(254);
 export const passwordSchema = z.string().min(8, "Password must be at least 8 characters").max(128, "Password must be at most 128 characters");
@@ -24,6 +24,18 @@ export const registerSchema = z.object({
   confirmPassword: z.string().min(1, "Please confirm your password"),
 }).refine((v) => v.password === v.confirmPassword, { message: "Passwords do not match", path: ["confirmPassword"] });
 export type RegisterValues = z.infer<typeof registerSchema>;
+
+export const forgotPasswordSchema = z.object({
+  email: emailSchema,
+});
+export type ForgotPasswordValues = z.infer<typeof forgotPasswordSchema>;
+
+export const resetPasswordSchema = z.object({
+  token: z.string().trim().min(1, "Reset token is required").max(2048, "Reset token is invalid"),
+  newPassword: passwordSchema,
+  confirmPassword: z.string().min(1, "Please confirm your password"),
+}).refine((v) => v.newPassword === v.confirmPassword, { message: "Passwords do not match", path: ["confirmPassword"] });
+export type ResetPasswordValues = z.infer<typeof resetPasswordSchema>;
 
 export const staffCreateSchema = z.object({
   name: z.string().trim().min(2, "Name is required").max(100),

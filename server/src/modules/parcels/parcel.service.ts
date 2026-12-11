@@ -77,6 +77,7 @@ export interface ParcelAllowedActions {
   allowedNextStatuses: readonly ParcelStatus[];
   canCancel: boolean;
   canCollectCod: boolean;
+  canInitiatePayment: boolean;
 }
 
 const escapeRegex = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -499,6 +500,17 @@ export class ParcelService {
         );
       }
 
+      // Same-origin/destination exception: allow origin receipt -> out_for_delivery only when both branches match.
+      if (fromStatus === "received_at_origin" && input.toStatus === "out_for_delivery") {
+        if (String(parcel.originBranchId) !== String(parcel.destinationBranchId)) {
+          throw new AppError(
+            "Direct dispatch from origin is only allowed when origin and destination branches are the same",
+            HTTP_STATUS.CONFLICT,
+            { code: "INVALID_STATUS_TRANSITION" },
+          );
+        }
+      }
+
       if (input.toStatus === "delivered" && parcel.paymentType === "cod") {
         const codRecord = await CodRecord.findOne({ parcelId: parcel._id }).session(session).exec();
         if (!codRecord || codRecord.status !== "collected" || codRecord.amountCollected < codRecord.amountDue) {
@@ -843,8 +855,14 @@ export class ParcelService {
       parcel.paymentType === "cod" &&
       parcel.status === "out_for_delivery" &&
       parcel.codStatus === "pending";
+    const canInitiatePayment =
+      actor.role === "customer" &&
+      isOwner &&
+      parcel.paymentType === "prepaid" &&
+      parcel.status !== "cancelled" &&
+      parcel.paymentStatus !== "paid";
 
-    return { allowedNextStatuses, canCancel, canCollectCod };
+    return { allowedNextStatuses, canCancel, canCollectCod, canInitiatePayment };
   }
 }
 

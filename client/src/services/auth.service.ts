@@ -1,4 +1,4 @@
-import { apiClient, readCookie, getCsrfCookieName, ApiClientError, authTokenBridge } from "@/lib/api-client";
+﻿import { apiClient, readCookie, getCsrfCookieName, ApiClientError, authTokenBridge } from "@/lib/api-client";
 import type { ApiSuccessResponse, AuthPayload, AuthUser } from "@/types/api";
 
 export async function registerCustomer(input: { name: string; email: string; phone?: string; password: string }) {
@@ -11,6 +11,14 @@ export async function loginCustomer(input: { email: string; password: string }) 
 
 export async function staffLogin(input: { email: string; password: string }) {
   return apiClient.post<ApiSuccessResponse<AuthPayload>>("/auth/staff/login", input, { skipAuthRefresh: true });
+}
+
+export async function forgotPassword(input: { email: string }) {
+  return apiClient.post<ApiSuccessResponse<null>>("/auth/forgot-password", input, { skipAuthRefresh: true });
+}
+
+export async function resetPassword(input: { token: string; newPassword: string }) {
+  return apiClient.post<ApiSuccessResponse<null>>("/auth/reset-password", input, { skipAuthRefresh: true });
 }
 
 export async function refreshSession(): Promise<AuthPayload | null> {

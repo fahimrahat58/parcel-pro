@@ -1,15 +1,23 @@
 ﻿import { Router } from "express";
 import { authRouter } from "../modules/auth/auth.route";
 import { branchRouter } from "../modules/branches/branch.route";
-import { healthRouter } from "../modules/health/health.route";
+import { healthRouter, readyRouter } from "../modules/health/health.route";
 import { adminUserRouter } from "../modules/users/user.route";
 import { parcelRouter, parcelTrackingRouter } from "../modules/parcels/parcel.route";
+import { paymentCallbackRouter, paymentRouter } from "../modules/payments/payment.route";
+import { reportRouter } from "../modules/reports/report.route";
+import { auditLogRouter } from "../modules/audit/audit-log.route";
 
 export const apiRouter = Router();
 
 apiRouter.use("/health", healthRouter);
+apiRouter.use("/ready", readyRouter);
 apiRouter.use("/auth", authRouter);
 apiRouter.use("/branches", branchRouter);
 apiRouter.use("/admin/users", adminUserRouter);
 apiRouter.use("/parcels/track", parcelTrackingRouter);
+apiRouter.use("/payments", paymentCallbackRouter); // public SSLCommerz callbacks/IPN (no auth)
 apiRouter.use("/parcels", parcelRouter);
+apiRouter.use("/payments", paymentRouter); // authenticated payment APIs
+apiRouter.use("/reports", reportRouter);
+apiRouter.use("/audit-logs", auditLogRouter);

@@ -4,7 +4,7 @@
     title: "ParcelPro API",
     version: "1.0.0",
     description:
-      "ParcelPro backend API documentation. Includes foundation/health endpoints and P3-D customer local authentication.",
+      "ParcelPro backend API documentation. Includes health, auth, branch/user admin, and Phase 05 parcel workflow endpoints.",
   },
   servers: [
     {
@@ -20,6 +20,7 @@
         "Customer local authentication. Access tokens are returned in JSON as short-lived JWTs. Refresh and CSRF tokens are delivered only as cookies.",
     },
     { name: "Branches", description: "Admin-only branch management (P3-H.1)." },
+    { name: "Parcels", description: "Parcel booking, workflow, branch/admin views, and public tracking." },
     { name: "AdminUsers", description: "Admin-only user management read endpoints (P3-H.3.2)." },
   ],
   paths: {
@@ -65,6 +66,72 @@
           },
         },
       },
+    },
+    "/ready": {
+      get: {
+        tags: ["Health"],
+        summary: "Readiness check",
+        description: "Readiness probe. Returns 200 only when required dependencies (database) are available.",
+        responses: { "200": { "description": "Ready" }, "503": { "description": "Not ready" } }
+      }
+    },
+    "/reports/summary": {
+      get: { tags: ["Reports"], summary: "Dashboard summary report", description: "Admin gets global summary. Operator gets branch-scoped summary (derived from authenticated user; requested branchId cannot expand scope).", security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "from", in: "query", schema: { type: "string" }, description: "YYYY-MM-DD or ISO datetime" },
+          { name: "to", in: "query", schema: { type: "string" }, description: "YYYY-MM-DD or ISO datetime" },
+          { name: "branchId", in: "query", schema: { type: "string" }, description: "Admin-only filter" }
+        ],
+        responses: { "200": { description: "Summary report" }, "401": { description: "Unauthorized" }, "403": { description: "Forbidden" } } }
+    },
+    "/reports/parcels": {
+      get: { tags: ["Reports"], summary: "Parcel report", security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "from", in: "query", schema: { type: "string" } },
+          { name: "to", in: "query", schema: { type: "string" } },
+          { name: "status", in: "query", schema: { type: "string" } },
+          { name: "paymentType", in: "query", schema: { type: "string", enum: ["prepaid","cod"] } },
+          { name: "branchId", in: "query", schema: { type: "string" } }
+        ],
+        responses: { "200": { description: "Parcel report" }, "403": { description: "Forbidden" } } }
+    },
+    "/reports/cod": {
+      get: { tags: ["Reports"], summary: "COD report", description: "COD collection totals/counts (separate from prepaid gateway payments).", security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "from", in: "query", schema: { type: "string" } },
+          { name: "to", in: "query", schema: { type: "string" } },
+          { name: "branchId", in: "query", schema: { type: "string" } }
+        ],
+        responses: { "200": { description: "COD report" }, "403": { description: "Forbidden" } } }
+    },
+    "/reports/payments": {
+      get: { tags: ["Reports"], summary: "Payment report (admin only)", security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "from", in: "query", schema: { type: "string" } },
+          { name: "to", in: "query", schema: { type: "string" } },
+          { name: "status", in: "query", schema: { type: "string" } }
+        ],
+        responses: { "200": { description: "Payment report" }, "403": { description: "Forbidden" } } }
+    },
+    "/audit-logs": {
+      get: { tags: ["Audit Logs"], summary: "List audit logs (admin only)", security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "page", in: "query", schema: { type: "integer", default: 1 } },
+          { name: "limit", in: "query", schema: { type: "integer", default: 20 } },
+          { name: "action", in: "query", schema: { type: "string" } },
+          { name: "entityType", in: "query", schema: { type: "string" } },
+          { name: "entityId", in: "query", schema: { type: "string" } },
+          { name: "actorUserId", in: "query", schema: { type: "string" } },
+          { name: "from", in: "query", schema: { type: "string" } },
+          { name: "to", in: "query", schema: { type: "string" } },
+          { name: "sortOrder", in: "query", schema: { type: "string", enum: ["asc","desc"], default: "desc" } }
+        ],
+        responses: { "200": { description: "Audit logs" }, "403": { description: "Forbidden" } } }
+    },
+    "/audit-logs/{id}": {
+      get: { tags: ["Audit Logs"], summary: "Get audit log detail (admin only)", security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "Audit log" }, "404": { description: "Not found" }, "403": { description: "Forbidden" } } }
     },
     "/auth/register": {
       post: {
@@ -563,6 +630,174 @@
         }
       }
     },
+    "/parcels/track/{trackingId}": {
+      get: {
+        tags: ["Parcels"],
+        summary: "Public parcel tracking (sanitized)",
+        description: "Returns sanitized tracking status and timeline by tracking ID. No authentication required. Response excludes customer/staff contact details, internal IDs, addresses, payment secrets, and internal notes. Rate limited.",
+        parameters: [{ name: "trackingId", in: "path", required: true, schema: { type: "string", pattern: "^PP[A-Z0-9]{10}$" }, example: "PPABCD23456EF" }],
+        responses: {
+          "200": { description: "Tracking information retrieved", content: { "application/json": { schema: { $ref: "#/components/schemas/ParcelTrackingResponse" } } } },
+          "400": { description: "Invalid tracking ID format", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "404": { description: "Tracking ID not found", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "429": { description: "Too many requests", content: { "application/json": { schema: { $ref: "#/components/schemas/RateLimitResponse" } } } }
+        }
+      }
+    },
+    "/parcels/branches": {
+      get: {
+        tags: ["Parcels"],
+        summary: "List active branches for parcel booking",
+        description: "Authenticated endpoint returning active branches for booking/quote selection. Customers use this to choose origin and destination branches.",
+        security: [{ bearerAuth: [] }],
+        responses: {
+          "200": { description: "Booking branches retrieved", content: { "application/json": { schema: { $ref: "#/components/schemas/ParcelBookingBranchesResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/parcels/quote": {
+      post: {
+        tags: ["Parcels"],
+        summary: "Calculate parcel delivery charge",
+        description: "Server-side pricing quote. Base charge is 60 BDT for Dhaka->Dhaka up to 1kg, otherwise 120 BDT up to 1kg. Each additional kg or fraction adds 20 BDT. Client-supplied prices are never accepted for booking.",
+        security: [{ bearerAuth: [] }],
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/ParcelQuoteRequest" } } } },
+        responses: {
+          "200": { description: "Parcel pricing calculated", content: { "application/json": { schema: { $ref: "#/components/schemas/ParcelQuoteResponse" } } } },
+          "400": { description: "Validation error or inactive branch", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/parcels": {
+      post: {
+        tags: ["Parcels"],
+        summary: "Create parcel booking (customer only)",
+        description: "Creates a parcel booking for the authenticated customer. Customer identity, tracking ID, delivery charge, COD amount due, timestamps, and initial status are derived server-side. Client-supplied owner/price/status fields are rejected by strict validation.",
+        security: [{ bearerAuth: [] }],
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/CreateParcelRequest" } } } },
+        responses: {
+          "201": { description: "Parcel booked", content: { "application/json": { schema: { $ref: "#/components/schemas/ParcelDetailResponse" } } } },
+          "200": { description: "Existing parcel booking returned for matching idempotency key", content: { "application/json": { schema: { $ref: "#/components/schemas/ParcelDetailResponse" } } } },
+          "400": { description: "Validation error or inactive branch", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Customer account required", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "409": { description: "Duplicate/conflicting booking request", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      },
+      get: {
+        tags: ["Parcels"],
+        summary: "List parcels (role-scoped)",
+        description: "Customers see only their own parcels. Operators see only their assigned current-branch parcels. Admins can list across branches and may filter by branchId. Search is limited to tracking ID/receiver name for customers and may include receiver phone for operator/admin.",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "page", in: "query", schema: { type: "integer", minimum: 1, default: 1 } },
+          { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 100, default: 20 } },
+          { name: "sortBy", in: "query", schema: { type: "string", enum: ["createdAt","updatedAt","status","trackingId","deliveryCharge"], default: "createdAt" } },
+          { name: "sortOrder", in: "query", schema: { type: "string", enum: ["asc","desc"], default: "desc" } },
+          { name: "status", in: "query", schema: { $ref: "#/components/schemas/ParcelStatus" } },
+          { name: "paymentStatus", in: "query", schema: { type: "string", enum: ["unpaid","pending","paid","failed","refunded"] } },
+          { name: "codStatus", in: "query", schema: { type: "string", enum: ["not_applicable","pending","collected","cancelled"] } },
+          { name: "branchId", in: "query", schema: { type: "string", pattern: "^[a-fA-F0-9]{24}$" }, description: "Admin only (or operator's own branch)." },
+          { name: "search", in: "query", schema: { type: "string", maxLength: 120 } },
+          { name: "fromDate", in: "query", schema: { type: "string", format: "date-time" } },
+          { name: "toDate", in: "query", schema: { type: "string", format: "date-time" } }
+        ],
+        responses: {
+          "200": { description: "Parcels retrieved", content: { "application/json": { schema: { $ref: "#/components/schemas/ParcelListResponse" } } } },
+          "400": { description: "Validation error", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Forbidden branch scope", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/parcels/{id}": {
+      get: {
+        tags: ["Parcels"],
+        summary: "Get parcel detail (role-scoped)",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[a-fA-F0-9]{24}$" } }],
+        responses: {
+          "200": { description: "Parcel retrieved", content: { "application/json": { schema: { $ref: "#/components/schemas/ParcelDetailResponse" } } } },
+          "400": { description: "Invalid id", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "404": { description: "Parcel not found / not visible", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/parcels/{id}/events": {
+      get: {
+        tags: ["Parcels"],
+        summary: "List parcel events (role-scoped)",
+        description: "Returns append-only parcel timeline events for an authorized viewer.",
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[a-fA-F0-9]{24}$" } },
+          { name: "limit", in: "query", schema: { type: "integer", minimum: 1, maximum: 200, default: 100 } }
+        ],
+        responses: {
+          "200": { description: "Parcel events retrieved", content: { "application/json": { schema: { $ref: "#/components/schemas/ParcelEventsResponse" } } } },
+          "400": { description: "Validation error", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "404": { description: "Parcel not found / not visible", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/parcels/{id}/status": {
+      post: {
+        tags: ["Parcels"],
+        summary: "Transition parcel status (operator/admin)",
+        description: "Performs a validated state-machine transition. Operator actions are restricted to assigned current branch. Delivered/cancelled are terminal. Delivery failure requires a note. COD parcels require recorded collection before delivery.",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[a-fA-F0-9]{24}$" } }],
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/TransitionParcelStatusRequest" } } } },
+        responses: {
+          "200": { description: "Parcel status updated", content: { "application/json": { schema: { $ref: "#/components/schemas/ParcelDetailResponse" } } } },
+          "400": { description: "Validation error", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Insufficient permissions / invalid operator branch context", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "404": { description: "Parcel not found / not visible", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "409": { description: "Invalid transition / concurrent status conflict / COD not collected", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/parcels/{id}/cancel": {
+      post: {
+        tags: ["Parcels"],
+        summary: "Cancel parcel (rule-bound)",
+        description: "Customer can cancel only own parcel before origin receipt (booked). Operator can cancel branch-scoped parcels before delivery dispatch terminalization per policy. Admin can cancel non-terminal parcels. Cancellation reason required and event/audit recorded.",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[a-fA-F0-9]{24}$" } }],
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/CancelParcelRequest" } } } },
+        responses: {
+          "200": { description: "Parcel cancelled", content: { "application/json": { schema: { $ref: "#/components/schemas/ParcelDetailResponse" } } } },
+          "400": { description: "Validation error", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Forbidden / invalid operator branch context", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "404": { description: "Parcel not found / not visible", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "409": { description: "Cancellation not allowed / terminal / concurrent conflict", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
+    "/parcels/{id}/cod/collect": {
+      post: {
+        tags: ["Parcels"],
+        summary: "Record COD collection (operator/admin)",
+        description: "Records COD collection for an out-for-delivery COD parcel. Amount collected must be a whole BDT amount >= amount due (delivery fee + COD amount). Duplicate collection is rejected. Collection is audited and appended to parcel events.",
+        security: [{ bearerAuth: [] }],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string", pattern: "^[a-fA-F0-9]{24}$" } }],
+        requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/CollectCodRequest" } } } },
+        responses: {
+          "200": { description: "COD collection recorded", content: { "application/json": { schema: { $ref: "#/components/schemas/ParcelDetailResponse" } } } },
+          "400": { description: "Validation error / amount below due", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "401": { description: "Authentication required / invalid access token", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "403": { description: "Insufficient permissions / invalid operator branch context", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "404": { description: "Parcel/COD record not found / not visible", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } },
+          "409": { description: "Not COD / wrong status / already collected", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
+        }
+      }
+    },
     "/admin/users": {
       get: {
         tags: ["AdminUsers"],
@@ -666,7 +901,44 @@
           "409": { description: "Target is not an operator", content: { "application/json": { schema: { $ref: "#/components/schemas/ErrorResponse" } } } }
         }
       }
+  ,
+    '/payments/sslcommerz/initiate': {
+      post: { tags:['Payments'], summary:'Initiate SSLCommerz prepaid payment (customer)', security:[{bearerAuth:[]}],
+        requestBody:{required:true, content:{'application/json':{schema:{type:'object',required:['parcelId'],properties:{parcelId:{type:'string'}, idempotencyKey:{type:'string'}}}}}},
+        responses:{ '201':{description:'Payment initiated'}, '200':{description:'Existing payment attempt returned'}, '400':{description:'Validation error'}, '401':{description:'Unauthorized'}, '403':{description:'Forbidden'}, '404':{description:'Parcel not found'}, '409':{description:'Not eligible / conflict'}, '502':{description:'Gateway error'} } }
     },
+    '/payments': {
+      get: { tags:['Payments'], summary:'List payments (customer own / admin all)', security:[{bearerAuth:[]}],
+        parameters:[{name:'status',in:'query',schema:{type:'string'}},{name:'parcelId',in:'query',schema:{type:'string'}},{name:'page',in:'query',schema:{type:'integer'}},{name:'limit',in:'query',schema:{type:'integer'}}],
+        responses:{ '200':{description:'Payments retrieved'}, '401':{description:'Unauthorized'}, '403':{description:'Forbidden'} } }
+    },
+    '/payments/{id}': {
+      get: { tags:['Payments'], summary:'Get payment by id (owner/admin)', security:[{bearerAuth:[]}],
+        parameters:[{name:'id',in:'path',required:true,schema:{type:'string'}}],
+        responses:{ '200':{description:'Payment retrieved'}, '401':{description:'Unauthorized'}, '404':{description:'Not found'} } }
+    },
+    '/payments/by-tran/{tranId}': {
+      get: { tags:['Payments'], summary:'Get payment by transaction ID (owner/admin)', security:[{bearerAuth:[]}],
+        parameters:[{name:'tranId',in:'path',required:true,schema:{type:'string'}}],
+        responses:{ '200':{description:'Payment retrieved'}, '401':{description:'Unauthorized'}, '404':{description:'Not found'} } }
+    },
+    '/payments/sslcommerz/ipn': {
+      post: { tags:['Payments'], summary:'SSLCommerz IPN callback (server-to-server)', description:'Public endpoint called by SSLCommerz. Verifies via SSLCommerz validation API before marking paid. Idempotent.', responses:{ '200':{description:'Acknowledged'} } },
+      get: { tags:['Payments'], summary:'SSLCommerz IPN callback (GET compatibility)', responses:{ '200':{description:'Acknowledged'} } }
+    },
+    '/payments/sslcommerz/success': {
+      post: { tags:['Payments'], summary:'SSLCommerz success redirect callback', description:'Non-authoritative browser redirect. Server validates before state change and redirects to frontend result page.', responses:{ '302':{description:'Redirect to frontend result'} } },
+      get: { tags:['Payments'], summary:'SSLCommerz success redirect callback (GET)', responses:{ '302':{description:'Redirect to frontend result'} } }
+    },
+    '/payments/sslcommerz/fail': {
+      post: { tags:['Payments'], summary:'SSLCommerz fail redirect callback', responses:{ '302':{description:'Redirect to frontend result'} } },
+      get: { tags:['Payments'], summary:'SSLCommerz fail redirect callback (GET)', responses:{ '302':{description:'Redirect to frontend result'} } }
+    },
+    '/payments/sslcommerz/cancel': {
+      post: { tags:['Payments'], summary:'SSLCommerz cancel redirect callback', responses:{ '302':{description:'Redirect to frontend result'} } },
+      get: { tags:['Payments'], summary:'SSLCommerz cancel redirect callback (GET)', responses:{ '302':{description:'Redirect to frontend result'} } }
+    }
+  },
   components: {
     securitySchemes: {
       bearerAuth: {

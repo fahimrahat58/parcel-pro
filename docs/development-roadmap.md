@@ -1,7 +1,7 @@
-# ParcelPro — Development Roadmap
+﻿# ParcelPro â€” Development Roadmap
 
 **Project:** ParcelPro | **Client:** Bangla Express Courier Ltd.  
-**Phase:** 00 — Business Analysis & System Design
+**Phase:** 00 â€” Business Analysis & System Design
 
 > This roadmap is proposed based on the known brief. It must be adjusted after client answers to the open questions in `requirements.md`.
 
@@ -19,7 +19,7 @@
 
 ## 2. Phases
 
-### Phase 00 — Business Analysis & System Design (Current)
+### Phase 00 â€” Business Analysis & System Design (Current)
 **Goal:** produce technical blueprint and identify unknowns.
 
 **Deliverables:**
@@ -42,7 +42,7 @@
 
 ---
 
-### Phase 01 — Project Foundation & Repo Bootstrap
+### Phase 01 â€” Project Foundation & Repo Bootstrap
 **Goal:** create separate frontend/backend foundations with tooling.
 
 **Scope:**
@@ -62,7 +62,7 @@
 
 ---
 
-### Phase 02 — Backend Core (Auth, Users, Branches)
+### Phase 02 â€” Backend Core (Auth, Users, Branches)
 **Goal:** secure identity and organization foundation.
 
 **Scope:**
@@ -83,7 +83,7 @@
 
 ---
 
-### Phase 03 — Parcel Domain & Workflow
+### Phase 03 â€” Parcel Domain & Workflow
 **Goal:** implement parcel booking, tracking, and state machine.
 
 **Scope:**
@@ -104,7 +104,7 @@
 
 ---
 
-### Phase 04 — Frontend Core (Auth & Role Dashboards)
+### Phase 04 â€” Frontend Core (Auth & Role Dashboards)
 **Goal:** usable UI for core flows.
 
 **Scope:**
@@ -124,7 +124,7 @@
 
 ---
 
-### Phase 05 — SSLCommerz Payments
+### Phase 05 â€” SSLCommerz Payments
 **Goal:** safe prepaid payment flow.
 
 **Scope:**
@@ -145,7 +145,7 @@
 
 ---
 
-### Phase 06 — Reporting, Hardening & Release Prep
+### Phase 06 â€” Reporting, Hardening & Release Prep
 **Goal:** operational visibility and production readiness.
 
 **Scope:**
@@ -167,6 +167,46 @@
 
 ---
 
+### Phase 07 - Full Client-Server Integration
+**Goal:** make the existing Next.js frontend and Express backend operate as one consistent, secure, role-based courier management application without rebuilding working modules.
+
+**Scope:**
+- End-to-end frontend-backend API integration across existing customer, operator, and admin workflows.
+- Customer: registration/login/session UX, dashboard, booking, branch selection, server-calculated pricing display, parcel list/detail, tracking, cancellation (eligible only), payment initiation/result visibility, and profile access/update where supported.
+- Operator: dashboard, assigned-branch context, branch-scoped parcel list/detail, receive/transfer/destination-receive/out-for-delivery/fail/retry/deliver actions, COD collection, and profile.
+- Admin: dashboard, staff/user management, operator branch assignment/activation, branch management, parcel management, reports (summary/parcels/COD/payments), audit-log list/detail, and profile.
+- SSLCommerz frontend integration with existing secure backend flow (initiate via backend, redirect to server-provided gateway URL, backend-owned status/result). Preserve server-side Order Validation API verification, idempotency, amount/currency/tran_id validation, and separation of COD vs prepaid.
+- API contract consistency checks/fixes (paths, methods, request/response shapes, errors, pagination/filter params) only where actual mismatches exist; no invented endpoints.
+- UI/UX completion for integration states: loading, empty, validation, permission/unauthorized, server error, pending/disabled actions, stale-data refresh after mutations, responsive desktop/tablet/mobile behavior.
+- Integration/regression verification and security/privacy verification for auth/RBAC, ownership, branch isolation, public tracking sanitization, and payment safety.
+
+**Deliverables:**
+- Updated roadmap (this Phase 07 entry) and any minimal doc notes required by actual contract/behavior fixes.
+- Frontend integration fixes in existing pages/components/services/types/schemas.
+- Backend integration fixes in existing routes/controllers/services/validation/serialization only where required.
+- Automated verification evidence (tests/typecheck/lint/build) and manual verification checklist/results for environment-dependent flows.
+
+**Acceptance criteria (testable):**
+- Roadmap contains this Phase 07 entry with explicit scope, dependencies, exclusions, and acceptance criteria; Phase 00-06 unchanged except necessary cross-references; no Phase 08-11 invented/modified.
+- Automated frontend checks pass: unit/component/workflow tests that exist for touched flows, TypeScript typecheck, ESLint, production build.
+- Automated backend checks pass: unit/route/API integration/regression tests relevant to touched modules, TypeScript typecheck, ESLint, production build.
+- Customer workflow (automated/manual as applicable): can register/login, see role-correct dashboard redirect, load active branches, get server-calculated quote, create booking, view own parcel list/detail, track by tracking ID, cancel only eligible parcel, initiate prepaid payment for eligible parcel, and view backend-polled payment status/result states (success/fail/cancel/pending) without trusting frontend callback data.
+- Operator workflow (automated/manual as applicable): can login, see assigned-branch dashboard/context, view only branch-scoped parcels, perform only valid state transitions for assigned branch, record delivery failure/retry, complete delivery, and record COD collection; backend rejects invalid transitions and cross-branch/unauthorized actions.
+- Admin workflow (automated/manual as applicable): can login, view dashboard metrics, manage users/staff/branch assignment/activation, manage branches, view/manage parcels as permitted, view reports (summary/parcels/COD/payments) and audit-log list/detail with working filters/pagination/loading/empty/error states.
+- Security/privacy: protected routes enforce auth+role; customer parcel access is owner-only; operator access is server-side branch-scoped (client-supplied branch cannot expand access); admin-only endpoints remain admin-only; public tracking omits private phone/email/street/staff/payment details; no secrets in client; server-side pricing/validation/state machine/idempotency preserved.
+- API contract consistency: no frontend call uses an undocumented/nonexistent endpoint; changed contracts are reflected in code and docs; no fake/hardcoded business data used for live workflow outcomes.
+- Verification report clearly labels each check as PASS, FAIL, BLOCKED, or NOT TESTED; no unverified claim of replica-set integration, live SSLCommerz sandbox E2E, staging deployment, or production readiness.
+
+**Dependencies:** Phases 02-06 implementation baseline. Phase 06 staging deployment verification remains a separately tracked carryover item and is not silently marked complete by Phase 07. SSLCommerz live sandbox E2E depends on available sandbox credentials/callback-capable environment. Authorized replica-set DB integration tests depend on `mongodb://127.0.0.1:27018/parcelpro_p3g_test?replicaSet=rs0` being reachable.
+
+**Exclusions / non-goals:**
+- No Phase 08+ work, no deployment, no commit/push, no destructive git commands.
+- No rebuild of working modules, no unrelated redesign/refactor, no unnecessary dependency changes.
+- No new auth system, no parcel/pricing/state-machine rule changes except explicitly required bug fixes.
+- No trust of frontend payment callbacks; no weakening of SSLCommerz server-side validation/idempotency.
+- No invented endpoints or fake success responses.
+
+---
 ## 3. Milestones
 
 | Milestone | Includes | Exit criteria |
@@ -178,6 +218,7 @@
 | M4 MVP UI ready | Phase 04 | Role dashboards usable |
 | M5 Payments ready | Phase 05 | SSLCommerz sandbox idempotent flow verified |
 | M6 Release candidate | Phase 06 | Hardening, reports, tests, docs complete |
+| M7 Integration verified | Phase 07 | Frontend+backend workflows integrated; automated checks green; env-dependent checks reported honestly |
 
 ---
 
@@ -195,6 +236,7 @@
 - Phase 04 depends on stable APIs.
 - Phase 05 depends on parcel model and payment rules.
 - Phase 06 depends on all core features.
+- Phase 07 depends on stable Phase 02-06 modules/APIs; it may fix integration mismatches but must not redefine business rules.
 
 ---
 
@@ -222,6 +264,7 @@
 - **Phase 04:** UI smoke/manual flows; form validation checks.
 - **Phase 05:** payment idempotency/validation/mismatch tests (sandbox).
 - **Phase 06:** regression + security checklist + performance/index review.
+- **Phase 07:** frontend+backend integration/regression tests, contract checks, role/branch/payment security verification, and build/typecheck/lint.
 
 ---
 
@@ -241,5 +284,6 @@
 
 After Phase 00 approval:
 1. Resolve critical open questions (booking owner, same-branch meaning, COD/prepaid rules, payment eligibility).
-2. Start **Phase 01 — Project Foundation & Repo Bootstrap**.
+2. Start **Phase 01 â€” Project Foundation & Repo Bootstrap**.
 3. Prepare SSLCommerz sandbox credentials and MongoDB replica-set-capable environment in parallel.
+

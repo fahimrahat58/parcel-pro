@@ -5,5 +5,6 @@
   "password_reset",
   "branch",
   "parcel",
+  "payment",
 ] as const;
 export type AuditEntityType = (typeof AUDIT_ENTITY_TYPES)[number];

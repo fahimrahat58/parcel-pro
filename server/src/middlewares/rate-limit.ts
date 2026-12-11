@@ -36,3 +36,21 @@ export const trackingRateLimiter = rateLimit({
   legacyHeaders: false,
   message: rateLimitResponse,
 });
+
+export const paymentInitiationRateLimiter = rateLimit({
+  windowMs: env.PAYMENT_RATE_LIMIT_WINDOW_MS,
+  limit: env.PAYMENT_RATE_LIMIT_MAX,
+  statusCode: HTTP_STATUS.TOO_MANY_REQUESTS,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: rateLimitResponse,
+});
+
+export const paymentCallbackRateLimiter = rateLimit({
+  windowMs: env.PAYMENT_CALLBACK_RATE_LIMIT_WINDOW_MS,
+  limit: env.PAYMENT_CALLBACK_RATE_LIMIT_MAX,
+  statusCode: HTTP_STATUS.TOO_MANY_REQUESTS,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: rateLimitResponse,
+});

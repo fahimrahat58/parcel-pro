@@ -26,13 +26,14 @@ export default function Home() {
               Courier operations, organized in one place.
             </h1>
             <p className="max-w-xl text-lg leading-8 text-muted-foreground">
-              ParcelPro is building a platform for customers, branch operators, and administrators
-              to manage parcel operations with secure role-based access. Account registration,
-              staff sign-in, and admin user and branch management are available today.
+              ParcelPro helps customers, branch operators, and administrators manage courier operations with secure role-based access. Book parcels, track deliveries, collect COD, and confirm prepaid payments through server-verified workflows.
             </p>
             <div className="flex flex-wrap gap-3">
               <Button asChild size="lg">
                 <Link href="/register">Create customer account <ArrowRight className="h-4 w-4" aria-hidden="true" /></Link>
+              </Button>
+              <Button asChild variant="outline" size="lg">
+                <Link href="/track">Track parcel</Link>
               </Button>
               <Button asChild variant="outline" size="lg">
                 <Link href="/login">Sign in</Link>
@@ -52,9 +53,9 @@ export default function Home() {
             </div>
             <dl className="mt-8 grid grid-cols-2 gap-4">
               {[
-                ["Customers", "Account access; parcels soon"],
-                ["Operators", "Branch-scoped access"],
-                ["Admins", "Manage users & branches"],
+                ["Customers", "Book, track, pay, cancel"],
+                ["Operators", "Branch-scoped parcel handling"],
+                ["Admins", "Users, branches, reports, audit"],
                 ["Security", "Role & branch isolation"],
               ].map(([k, v]) => (
                 <div key={k} className="rounded-lg bg-muted/50 p-4">
@@ -77,10 +78,9 @@ export default function Home() {
         </section>
 
         <section className="rounded-xl border border-border bg-card p-6">
-          <h2 className="text-base font-semibold text-card-foreground">Phase 4 Frontend Core</h2>
+          <h2 className="text-base font-semibold text-card-foreground">Integrated workflows</h2>
           <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            Authentication, role-based dashboards, and admin user and branch management are available.
-            Parcel booking, tracking, and payment features require backend APIs that are not part of this build yet.
+            Customer booking and tracking, operator branch operations, admin management/reporting, and SSLCommerz prepaid initiation are integrated with backend-authoritative validation. External sandbox/deployment verification remains separately tracked where credentials or infrastructure are unavailable.
           </p>
         </section>
       </div>

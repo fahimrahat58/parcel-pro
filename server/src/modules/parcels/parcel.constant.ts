@@ -31,7 +31,8 @@ export const PARCEL_STATUS_LABELS: Record<ParcelStatus, string> = {
  */
 export const FORWARD_STATUS_TRANSITIONS: Record<ParcelStatus, readonly ParcelStatus[]> = {
   booked: ["received_at_origin"],
-  received_at_origin: ["in_transit"],
+  // Same-origin/destination exception: allow direct dispatch from origin receipt.
+  received_at_origin: ["in_transit", "out_for_delivery"],
   in_transit: ["received_at_destination"],
   received_at_destination: ["out_for_delivery"],
   out_for_delivery: ["delivered", "delivery_failed"],
@@ -60,6 +61,7 @@ export const PARCEL_EVENT_TYPES = [
   "status_changed",
   "cancelled",
   "cod_collected",
+  "payment_updated",
 ] as const;
 export type ParcelEventType = (typeof PARCEL_EVENT_TYPES)[number];
 

@@ -1,12 +1,12 @@
 "use client";
-import { useEffect, type ReactNode } from "react";
+import { Suspense, useEffect, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth, getDefaultRoute } from "@/hooks/use-auth";
 import { safeNextPath } from "@/lib/navigation";
 import type { UserRole } from "@/types/api";
 import { Skeleton } from "@/components/ui/skeleton";
 
-export function RoleGuard({ allow, children }: { allow: UserRole[]; children: ReactNode }) {
+function RoleGuardInner({ allow, children }: { allow: UserRole[]; children: ReactNode }) {
   const { status, user } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
@@ -38,6 +38,14 @@ export function RoleGuard({ allow, children }: { allow: UserRole[]; children: Re
   if (status !== "authenticated" || !user) return null;
   if (!allow.includes(user.role)) return null;
   return <>{children}</>;
+}
+
+export function RoleGuard(props: { allow: UserRole[]; children: ReactNode }) {
+  return (
+    <Suspense fallback={<div className="space-y-4 p-6"><Skeleton className="h-8 w-48" /><Skeleton className="h-24 w-full" /><Skeleton className="h-24 w-full" /></div>}>
+      <RoleGuardInner {...props} />
+    </Suspense>
+  );
 }
 
 export function RedirectIfAuthenticated({ children }: { children: ReactNode }) {

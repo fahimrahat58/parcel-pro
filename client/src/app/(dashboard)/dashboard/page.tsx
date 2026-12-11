@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Package, UserCircle } from "lucide-react";
+import { CreditCard, Package, Plus, Search, UserCircle } from "lucide-react";
 import { RoleGuard } from "@/components/auth/guards";
 import { DashboardShell } from "@/components/layout/dashboard-shell";
 import { Badge } from "@/components/ui/badge";
@@ -22,7 +22,7 @@ function CustomerOverview() {
   return (
     <DashboardShell
       title={`Welcome, ${user.name.split(" ")[0] || "Customer"}`}
-      description="Manage your account and keep track of your parcels."
+      description="Book parcels, track deliveries, and manage prepaid payments."
     >
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
@@ -60,25 +60,38 @@ function CustomerOverview() {
         </Card>
 
         <Card>
-          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-            <div>
-              <CardTitle>My parcels</CardTitle>
-              <CardDescription>
-                Your parcel bookings and tracking history will appear here.
-              </CardDescription>
-            </div>
-            <Badge variant="muted">Awaiting backend</Badge>
+          <CardHeader>
+            <CardTitle>Parcel actions</CardTitle>
+            <CardDescription>
+              Book a parcel, review your bookings, and check payment status.
+            </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <p className="rounded-lg border border-dashed border-border bg-muted/30 p-4 text-sm text-muted-foreground">
-              Parcel listing is not available yet because the parcel backend API has not
-              been delivered. This dashboard is ready to integrate with it.
+            <p className="text-sm text-muted-foreground">
+              Delivery charges are calculated by the server. Prepaid parcels can be paid through SSLCommerz after booking, and final payment status is confirmed by the backend.
             </p>
-            <Button asChild variant="outline">
-              <Link href="/dashboard/parcels">
-                <Package className="h-4 w-4" aria-hidden="true" /> View parcel page
-              </Link>
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild>
+                <Link href="/dashboard/parcels/new">
+                  <Plus className="h-4 w-4" aria-hidden="true" /> Book parcel
+                </Link>
+              </Button>
+              <Button asChild variant="outline">
+                <Link href="/dashboard/parcels">
+                  <Package className="h-4 w-4" aria-hidden="true" /> My parcels
+                </Link>
+              </Button>
+              <Button asChild variant="outline">
+                <Link href="/dashboard/payments">
+                  <CreditCard className="h-4 w-4" aria-hidden="true" /> Payments
+                </Link>
+              </Button>
+              <Button asChild variant="ghost">
+                <Link href="/track">
+                  <Search className="h-4 w-4" aria-hidden="true" /> Public tracking
+                </Link>
+              </Button>
+            </div>
           </CardContent>
         </Card>
       </div>

@@ -33,8 +33,11 @@ export interface AuditLogQueryInput {
   entityType?: AuditEntityType;
   entityId?: string;
   action?: string;
+  from?: string;
+  to?: string;
   page?: number;
   limit?: number;
+  sortOrder?: "asc" | "desc";
 }
 
 const toOptionalObjectId = (value: string | Types.ObjectId | undefined, fieldName: string) => {
@@ -174,9 +177,22 @@ export class AuditLogService {
     if (input.entityType) filter.entityType = input.entityType;
     if (input.entityId) filter.entityId = input.entityId;
     if (input.action) filter.action = input.action;
+    if (input.from || input.to) {
+      const createdAt: Record<string, Date> = {};
+      if (input.from) {
+        const d = input.from.length === 10 ? new Date(input.from + "T00:00:00.000Z") : new Date(input.from);
+        if (!Number.isNaN(d.getTime())) createdAt.$gte = d;
+      }
+      if (input.to) {
+        const d = input.to.length === 10 ? new Date(input.to + "T23:59:59.999Z") : new Date(input.to);
+        if (!Number.isNaN(d.getTime())) createdAt.$lte = d;
+      }
+      if (Object.keys(createdAt).length) filter.createdAt = createdAt;
+    }
 
+    const sortDir = input.sortOrder === "asc" ? 1 : -1;
     const [items, total] = await Promise.all([
-      AuditLog.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean().exec(),
+      AuditLog.find(filter).sort({ createdAt: sortDir, _id: sortDir }).skip(skip).limit(limit).lean().exec(),
       AuditLog.countDocuments(filter).exec(),
     ]);
 
@@ -187,8 +203,15 @@ export class AuditLogService {
         limit,
         total,
         totalPages: Math.ceil(total / limit) || 1,
+        sortOrder: input.sortOrder ?? "desc",
       },
     };
+  }
+
+  async findById(id: string | Types.ObjectId) {
+    const objectId = toOptionalObjectId(id, "id");
+    if (!objectId) return null;
+    return AuditLog.findById(objectId).lean().exec();
   }
 
   async findByEntity(entityType: AuditEntityType, entityId: string | Types.ObjectId) {

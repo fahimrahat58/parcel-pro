@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, type ComponentType, type ReactNode } from "react";
-import { Menu, X, LogOut, Package, LayoutDashboard, Users, Building2, Truck, UserCircle, MapPin } from "lucide-react";
+import { Menu, X, LogOut, Package, LayoutDashboard, Users, Building2, Truck, UserCircle, MapPin, ShieldCheck, CreditCard } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useAuth, getDefaultRoute } from "@/hooks/use-auth";
 import { cn } from "@/lib/utils";
@@ -13,14 +13,18 @@ type NavItem = { href: string; label: string; icon: ComponentType<{ className?: 
 const NAV: NavItem[] = [
   { href: "/dashboard", label: "Overview", icon: LayoutDashboard, roles: ["customer"] },
   { href: "/dashboard/parcels", label: "My Parcels", icon: Package, roles: ["customer"] },
+  { href: "/dashboard/payments", label: "Payments", icon: CreditCard, roles: ["customer"] },
   { href: "/dashboard/profile", label: "Profile", icon: UserCircle, roles: ["customer"] },
   { href: "/operator", label: "Overview", icon: LayoutDashboard, roles: ["operator"] },
   { href: "/operator/parcels", label: "Branch Parcels", icon: Package, roles: ["operator"] },
+  { href: "/operator/reports", label: "Reports", icon: LayoutDashboard, roles: ["operator"] },
   { href: "/operator/profile", label: "Profile", icon: UserCircle, roles: ["operator"] },
   { href: "/admin", label: "Overview", icon: LayoutDashboard, roles: ["admin"] },
   { href: "/admin/users", label: "Users", icon: Users, roles: ["admin"] },
   { href: "/admin/branches", label: "Branches", icon: Building2, roles: ["admin"] },
   { href: "/admin/parcels", label: "Parcels", icon: Package, roles: ["admin"] },
+  { href: "/admin/reports", label: "Reports", icon: LayoutDashboard, roles: ["admin"] },
+  { href: "/admin/audit-logs", label: "Audit Logs", icon: ShieldCheck, roles: ["admin"] },
   { href: "/admin/profile", label: "Profile", icon: UserCircle, roles: ["admin"] },
 ];
 
@@ -89,7 +93,7 @@ export function DashboardShell({ children, title, description, actions }: { chil
               {user.role === "operator" && (
                 <p className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
                   <MapPin className="h-3 w-3" aria-hidden="true" />
-                  {user.branchId ? `Branch: ${user.branchId.slice(-6).toUpperCase()}` : "No branch assigned"}
+                  {user.branchId ? <span className="break-all">Branch ID: {user.branchId}</span> : "No branch assigned"}
                 </p>
               )}
             </div>
