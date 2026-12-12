@@ -13,10 +13,11 @@ import { Label, FieldError } from "@/components/ui/field";
 import { Alert } from "@/components/ui/alert";
 import { RedirectIfAuthenticated } from "@/components/auth/guards";
 import { loginSchema, type LoginValues } from "@/schemas/auth";
-import { loginCustomer } from "@/services/auth.service";
+import { googleLogin, loginCustomer } from "@/services/auth.service";
 import { useAuth, getDefaultRoute } from "@/hooks/use-auth";
 import { ApiClientError } from "@/lib/api-client";
 import { safeNextPath } from "@/lib/navigation";
+import { GoogleSignInButton } from "@/components/auth/google-sign-in";
 
 function LoginForm() {
   const router = useRouter();
@@ -24,6 +25,7 @@ function LoginForm() {
   const next = search.get("next");
   const { login } = useAuth();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [googlePending, setGooglePending] = useState(false);
   const form = useForm<LoginValues>({ resolver: zodFormResolver<LoginValues>(loginSchema), defaultValues: { email: "", password: "" } });
 
   const onSubmit = form.handleSubmit(async (values) => {
@@ -31,63 +33,53 @@ function LoginForm() {
     try {
       const res = await loginCustomer(values);
       login({ accessToken: res.data.accessToken, user: res.data.user });
-      const dest = safeNextPath(next, getDefaultRoute(res.data.user.role));
-      router.replace(dest);
-      router.refresh();
-    } catch (err) {
-      if (err instanceof ApiClientError) setServerError(err.message || "Unable to sign in.");
-      else setServerError("Unable to sign in. Please try again.");
+      router.replace(safeNextPath(next, getDefaultRoute(res.data.user.role)));
+    } catch (e) {
+      setServerError(e instanceof ApiClientError ? e.message : "Sign in failed. Please try again.");
     }
   });
 
+  const handleGoogle = async (idToken: string) => {
+    setServerError(null);
+    setGooglePending(true);
+    try {
+      const res = await googleLogin({ idToken });
+      login({ accessToken: res.data.accessToken, user: res.data.user });
+      router.replace(safeNextPath(next, getDefaultRoute(res.data.user.role)));
+    } catch (e) {
+      setServerError(e instanceof ApiClientError ? e.message : "Google sign-in failed. Please try again.");
+    } finally {
+      setGooglePending(false);
+    }
+  };
+
   return (
-    <main className="min-h-screen bg-background px-4 py-10">
-      <div className="mx-auto flex w-full max-w-md flex-col gap-6">
-        <Link href="/" className="mx-auto flex items-center gap-2 font-semibold text-foreground">
-          <Truck className="h-5 w-5 text-primary" aria-hidden="true" /> ParcelPro
-        </Link>
+    <main className="flex min-h-screen items-center justify-center bg-muted/30 px-4 py-12">
+      <div className="w-full max-w-md space-y-6">
+        <div className="flex flex-col items-center gap-2 text-center">
+          <Link href="/" className="flex items-center gap-2 font-semibold text-foreground"><Truck className="h-6 w-6 text-primary" aria-hidden="true" /><span className="text-xl">ParcelPro</span></Link>
+          <p className="text-sm text-muted-foreground">Customer sign in</p>
+        </div>
         <Card>
-          <CardHeader>
-            <CardTitle>Customer sign in</CardTitle>
-            <CardDescription>Sign in to manage your parcels and profile.</CardDescription>
-          </CardHeader>
-          <CardContent>
+          <CardHeader><CardTitle>Welcome back</CardTitle><CardDescription>Sign in to book and track your parcels.</CardDescription></CardHeader>
+          <CardContent className="space-y-4">
             <form className="space-y-4" onSubmit={onSubmit} noValidate>
-              {serverError && <Alert variant="error" message={serverError} />}
-              <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
-                <Input id="email" type="email" autoComplete="email" {...form.register("email")} aria-invalid={!!form.formState.errors.email} />
-                <FieldError message={form.formState.errors.email?.message} />
-              </div>
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-3">
-                  <Label htmlFor="password">Password</Label>
-                  <Link href="/forgot-password" className="text-xs font-medium text-primary hover:underline">Forgot password?</Link>
-                </div>
-                <Input id="password" type="password" autoComplete="current-password" {...form.register("password")} aria-invalid={!!form.formState.errors.password} />
-                <FieldError message={form.formState.errors.password?.message} />
-              </div>
-              <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
-                {form.formState.isSubmitting ? "Signing in..." : "Sign in"}
-              </Button>
+              {serverError && <Alert variant="error" title="Sign in failed" message={serverError} />}
+              <div className="space-y-2"><Label htmlFor="email">Email</Label><Input id="email" type="email" autoComplete="email" {...form.register("email")} /><FieldError message={form.formState.errors.email?.message} /></div>
+              <div className="space-y-2"><div className="flex items-center justify-between"><Label htmlFor="password">Password</Label><Link href="/forgot-password" className="text-xs text-primary hover:underline">Forgot password?</Link></div><Input id="password" type="password" autoComplete="current-password" {...form.register("password")} /><FieldError message={form.formState.errors.password?.message} /></div>
+              <Button type="submit" className="w-full" disabled={form.formState.isSubmitting || googlePending}>{form.formState.isSubmitting ? "Signing in..." : "Sign in"}</Button>
             </form>
-            <div className="mt-6 space-y-2 text-center text-sm text-muted-foreground">
-              <p>New customer? <Link href="/register" className="font-medium text-primary hover:underline">Create an account</Link></p>
-              <p>Staff member? <Link href="/staff-login" className="font-medium text-primary hover:underline">Go to staff sign in</Link></p>
-            </div>
+            <div className="relative"><div className="absolute inset-0 flex items-center"><span className="w-full border-t border-border" /></div><div className="relative flex justify-center text-xs uppercase"><span className="bg-card px-2 text-muted-foreground">Or continue with</span></div></div>
+            <GoogleSignInButton onCredential={handleGoogle} disabled={form.formState.isSubmitting || googlePending} />
           </CardContent>
         </Card>
+        <p className="text-center text-sm text-muted-foreground">No account? <Link href="/register" className="font-medium text-primary hover:underline">Create one</Link></p>
+        <p className="text-center text-sm text-muted-foreground">Staff member? <Link href="/staff-login" className="font-medium text-primary hover:underline">Staff sign in</Link></p>
       </div>
     </main>
   );
 }
 
 export default function LoginPage() {
-  return (
-    <RedirectIfAuthenticated>
-      <Suspense fallback={<main className="min-h-screen bg-background" />}>
-        <LoginForm />
-      </Suspense>
-    </RedirectIfAuthenticated>
-  );
+  return <RedirectIfAuthenticated><Suspense fallback={<div className="p-6 text-sm text-muted-foreground">Loading...</div>}><LoginForm /></Suspense></RedirectIfAuthenticated>;
 }

@@ -104,6 +104,7 @@ export const listParcelsQuerySchema = z
     paymentStatus: z.enum(PARCEL_PAYMENT_STATUSES).optional(),
     codStatus: z.enum(PARCEL_COD_STATUSES).optional(),
     branchId: objectIdSchema.optional(),
+    view: z.enum(["at_branch", "incoming", "booked_here", "destined_here"]).optional(),
     search: z.string().trim().min(1).max(120).optional(),
     fromDate: z.coerce.date().optional(),
     toDate: z.coerce.date().optional(),

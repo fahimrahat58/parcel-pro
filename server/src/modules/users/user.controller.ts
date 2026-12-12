@@ -1,5 +1,6 @@
-﻿import type { Request, Response } from "express";
+import type { Request, Response } from "express";
 import { HTTP_STATUS } from "../../constants/http-status";
+import { AppError } from "../../errors/AppError";
 import type { UserRole } from "./user.constant";
 import { sendSuccess } from "../../utils/send-response";
 import { toAdminUserDto } from "./user.serializer";
@@ -8,8 +9,10 @@ import type {
   AssignOperatorBranchInput,
   CreateAdminManagedUserInput,
   ListUsersQuery,
+  UpdateOwnProfileInput,
   UpdateUserStatusInput,
 } from "./user.validation";
+import { toAuthUserProfile } from "../auth/auth.serializer";
 
 export const listUsers = async (req: Request, res: Response): Promise<void> => {
   const query = req.query as unknown as ListUsersQuery;
@@ -96,4 +99,20 @@ export const assignOperatorBranch = async (req: Request, res: Response): Promise
     ...actorContext(req),
   });
   sendSuccess(res, { user: toAdminUserDto(user) }, "Operator branch updated", HTTP_STATUS.OK);
+};
+
+export const updateOwnProfile = async (req: Request, res: Response): Promise<void> => {
+  if (!req.auth) {
+    throw new AppError("Authentication required", HTTP_STATUS.UNAUTHORIZED, { code: "AUTH_REQUIRED" });
+  }
+  if (req.auth.role !== "customer") {
+    throw new AppError("Only customers can update this profile", HTTP_STATUS.FORBIDDEN, { code: "FORBIDDEN" });
+  }
+  const body = req.body as UpdateOwnProfileInput;
+  const user = await userService.updateOwnProfile(req.auth.userId, {
+    ...(body.name !== undefined ? { name: body.name } : {}),
+    ...(body.phone !== undefined ? { phone: body.phone } : {}),
+    ...(body.profileImageUrl !== undefined ? { profileImageUrl: body.profileImageUrl } : {}),
+  });
+  sendSuccess(res, { user: toAuthUserProfile(user) }, "Profile updated", HTTP_STATUS.OK);
 };

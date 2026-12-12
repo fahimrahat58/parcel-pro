@@ -37,6 +37,17 @@ export const trackingRateLimiter = rateLimit({
   message: rateLimitResponse,
 });
 
+// Dedicated limiter for anonymous public endpoints (branch directory / fee calculator).
+// General /api/v1 limiter still applies as defense-in-depth; this adds a tighter per-endpoint cap.
+export const publicRateLimiter = rateLimit({
+  windowMs: env.PUBLIC_RATE_LIMIT_WINDOW_MS,
+  limit: env.PUBLIC_RATE_LIMIT_MAX,
+  statusCode: HTTP_STATUS.TOO_MANY_REQUESTS,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  message: rateLimitResponse,
+});
+
 export const paymentInitiationRateLimiter = rateLimit({
   windowMs: env.PAYMENT_RATE_LIMIT_WINDOW_MS,
   limit: env.PAYMENT_RATE_LIMIT_MAX,

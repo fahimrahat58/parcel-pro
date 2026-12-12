@@ -60,8 +60,11 @@ export default function TrackPage() {
                 <>
                   <div className="flex flex-wrap items-center gap-3"><StatusBadge status={tracking.status} /><span className="text-sm text-muted-foreground">Updated {formatDate(tracking.updatedAt)}</span></div>
                   <div className="grid gap-3 text-sm sm:grid-cols-2">
+                    <div><p className="text-muted-foreground">Booking date</p><p className="font-medium text-foreground">{formatDate(tracking.bookingDate)}</p></div>
+                    <div><p className="text-muted-foreground">Estimated delivery</p><p className="font-medium text-foreground">{tracking.estimatedDeliveryDate ? formatDate(tracking.estimatedDeliveryDate) : "Not available"}</p></div>
                     <div><p className="text-muted-foreground">Origin</p><p className="font-medium text-foreground">{tracking.originBranch?.name ?? "?"}{tracking.originBranch?.district ? ` (${tracking.originBranch.district})` : ""}</p></div>
                     <div><p className="text-muted-foreground">Destination</p><p className="font-medium text-foreground">{tracking.destinationBranch?.name ?? "?"}{tracking.destinationBranch?.district ? ` (${tracking.destinationBranch.district})` : ""}</p></div>
+                    <div className="sm:col-span-2"><p className="text-muted-foreground">Current branch</p><p className="font-medium text-foreground">{tracking.currentBranch?.name ?? "?"}{tracking.currentBranch?.district ? ` (${tracking.currentBranch.district})` : ""}</p></div>
                   </div>
                   <div><p className="mb-3 text-sm font-medium text-foreground">Timeline</p><ParcelTimeline events={tracking.timeline} /></div>
                 </>

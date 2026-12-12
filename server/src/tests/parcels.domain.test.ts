@@ -53,6 +53,11 @@ describe("Parcel validation", () => {
   it("rejects client pricing/status/owner fields via strict schema and validates weight", () => {
     const bad = quoteParcelSchema.safeParse({ originBranchId: "x", destinationBranchId: "y", weightKg: 0 });
     expect(bad.success).toBe(false);
+    expect(quoteParcelSchema.safeParse({ originBranchId: "65f1f2f3f4f5f6f7f8f9f0a1", destinationBranchId: "65f1f2f3f4f5f6f7f8f9f0a2", weightKg: -1 }).success).toBe(false);
+    expect(quoteParcelSchema.safeParse({ originBranchId: "65f1f2f3f4f5f6f7f8f9f0a1", destinationBranchId: "65f1f2f3f4f5f6f7f8f9f0a2", weightKg: "abc" }).success).toBe(false);
+    expect(quoteParcelSchema.safeParse({ originBranchId: "65f1f2f3f4f5f6f7f8f9f0a1", destinationBranchId: "65f1f2f3f4f5f6f7f8f9f0a2", weightKg: 50.1 }).success).toBe(false);
+    expect(quoteParcelSchema.safeParse({ originBranchId: "not-an-id", destinationBranchId: "65f1f2f3f4f5f6f7f8f9f0a2", weightKg: 1 }).success).toBe(false);
+    expect(quoteParcelSchema.safeParse({ originBranchId: "65f1f2f3f4f5f6f7f8f9f0a1", destinationBranchId: "65f1f2f3f4f5f6f7f8f9f0a2", weightKg: 2.5, deliveryCharge: 1 }).success).toBe(false);
 
     const badCreate = createParcelSchema.safeParse({
       originBranchId: "65f1f2f3f4f5f6f7f8f9f0a1",

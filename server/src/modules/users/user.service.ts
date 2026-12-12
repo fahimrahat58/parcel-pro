@@ -17,7 +17,7 @@ import type { UserRole, UserStatus } from "./user.constant";
 import { USER_AUDIT_ACTIONS } from "./user.audit";
 
 const SAFE_USER_PROJECTION =
-  "_id name email phone role status branchId authProviders isEmailVerified mustChangePassword lastLoginAt createdAt updatedAt tokenVersion";
+  "_id name email phone role status branchId authProviders isEmailVerified mustChangePassword lastLoginAt profileImageUrl createdAt updatedAt tokenVersion";
 
 export type SafeAuthUserRecord = SafeUserRecord & {
   passwordHash?: string;
@@ -38,6 +38,7 @@ export type SafeUserRecord = Pick<
   | "isEmailVerified"
   | "mustChangePassword"
   | "lastLoginAt"
+  | "profileImageUrl"
   | "createdAt"
   | "updatedAt"
   | "tokenVersion"
@@ -165,6 +166,47 @@ export class UserService {
       .session(options.session ?? null)
       .lean<SafeUserRecord>()
       .exec();
+  }
+
+  async updateOwnProfile(
+    id: string | Types.ObjectId,
+    input: { name?: string; phone?: string | null; profileImageUrl?: string | null },
+  ): Promise<SafeUserRecord> {
+    const userId = toObjectId(id);
+    const setData: Record<string, unknown> = {};
+    const unsetData: Record<string, 1> = {};
+
+    if (input.name !== undefined) setData.name = input.name;
+    if (input.phone !== undefined) {
+      if (input.phone === null || input.phone.trim() === "") unsetData.phone = 1;
+      else setData.phone = input.phone.trim();
+    }
+    if (input.profileImageUrl !== undefined) {
+      if (input.profileImageUrl === null || input.profileImageUrl.trim() === "") unsetData.profileImageUrl = 1;
+      else setData.profileImageUrl = input.profileImageUrl.trim();
+    }
+
+    if (Object.keys(setData).length === 0 && Object.keys(unsetData).length === 0) {
+      const existing = await this.findById(userId);
+      if (!existing) throw this.notFound();
+      return existing;
+    }
+
+    const update: Record<string, unknown> = {};
+    if (Object.keys(setData).length) update.$set = setData;
+    if (Object.keys(unsetData).length) update.$unset = unsetData;
+
+    const updated = await User.findOneAndUpdate(
+      { _id: userId, role: "customer", status: "active" },
+      update,
+      { new: true, runValidators: true, context: "query" },
+    )
+      .select(SAFE_USER_PROJECTION)
+      .lean<SafeUserRecord>()
+      .exec();
+
+    if (!updated) throw this.notFound();
+    return updated;
   }
 
   async getAdminUserById(id: string | Types.ObjectId): Promise<SafeUserRecord> {

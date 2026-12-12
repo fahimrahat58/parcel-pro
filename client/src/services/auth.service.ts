@@ -1,4 +1,4 @@
-﻿import { apiClient, readCookie, getCsrfCookieName, ApiClientError, authTokenBridge } from "@/lib/api-client";
+import { apiClient, readCookie, getCsrfCookieName, ApiClientError, authTokenBridge } from "@/lib/api-client";
 import type { ApiSuccessResponse, AuthPayload, AuthUser } from "@/types/api";
 
 export async function registerCustomer(input: { name: string; email: string; phone?: string; password: string }) {
@@ -7,6 +7,10 @@ export async function registerCustomer(input: { name: string; email: string; pho
 
 export async function loginCustomer(input: { email: string; password: string }) {
   return apiClient.post<ApiSuccessResponse<AuthPayload>>("/auth/login", input, { skipAuthRefresh: true });
+}
+
+export async function googleLogin(input: { idToken: string }) {
+  return apiClient.post<ApiSuccessResponse<AuthPayload>>("/auth/google", input, { skipAuthRefresh: true });
 }
 
 export async function staffLogin(input: { email: string; password: string }) {
@@ -41,6 +45,11 @@ export async function fetchMe(accessToken?: string | null) {
     accessToken,
     skipAuthRefresh: true,
   });
+  return res.data.user;
+}
+
+export async function updateMyProfile(input: { name?: string; phone?: string | null; profileImageUrl?: string | null }) {
+  const res = await apiClient.patch<ApiSuccessResponse<{ user: AuthUser }>>("/users/me/profile", input);
   return res.data.user;
 }
 

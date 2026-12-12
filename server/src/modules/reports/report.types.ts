@@ -31,5 +31,6 @@ export type SummaryReport = {
     failedCount: number;
     cancelledCount: number;
     totalPaidAmount: number;
+    pendingAmount: number;
   };
 };

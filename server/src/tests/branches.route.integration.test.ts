@@ -230,4 +230,42 @@ describe("Branch routes (P3-H.1)", () => {
       .send({ isActive: false });
     expect(badUpdate.status).toBe(400);
   });
+
+  it("public listing is anonymous, active-only, searchable/filterable, and returns safe fields only", async () => {
+    const { branchService } = await import("../modules/branches/branch.service");
+    const inactive = makeBranch({ _id: new Types.ObjectId("65f1f2f3f4f5f6f7f8f9f0b3"), name: "Inactive", code: "OLD-1", isActive: false });
+    const active = makeBranch();
+    const listSpy = vi.spyOn(branchService, "list").mockResolvedValue({
+      items: [active as never],
+      meta: { page: 1, limit: 50, total: 1, totalPages: 1, sortBy: "name", sortOrder: "asc" },
+    });
+    const { createApp } = await import("../app");
+    const app = createApp();
+
+    const res = await request(app).get("/api/v1/public/branches?search=Mir&district=Dhaka&page=1&limit=50");
+    expect(res.status).toBe(200);
+    expect(res.body.success).toBe(true);
+    expect(res.body.data.items).toHaveLength(1);
+    const item = res.body.data.items[0];
+    expect(item).toMatchObject({ id: String(active._id), name: active.name, code: active.code, district: "Dhaka", area: "Mirpur", address: active.address });
+    expect(item).not.toHaveProperty("phone");
+    expect(item).not.toHaveProperty("isActive");
+    expect(item).not.toHaveProperty("createdAt");
+    expect(item).not.toHaveProperty("updatedAt");
+
+    expect(listSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ isActive: true, search: "Mir", district: "Dhaka" }),
+      expect.objectContaining({ page: 1, limit: 50, sortBy: "name", sortOrder: "asc" }),
+    );
+    expect(res.body.data.items.find((x: { code: string }) => x.code === inactive.code)).toBeUndefined();
+  });
+
+  it("public listing rejects invalid query params (no isActive toggle exposed)", async () => {
+    const { createApp } = await import("../app");
+    const app = createApp();
+    const res = await request(app).get("/api/v1/public/branches?isActive=false");
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_ERROR");
+  });
+
 });

@@ -30,6 +30,12 @@ export const startServer = async (): Promise<Server> => {
     isShuttingDown = true;
     console.log(`[server] Received ${signal}. Starting graceful shutdown...`);
 
+    const forceExit = setTimeout(() => {
+      console.error("[server] Graceful shutdown timed out; forcing exit");
+      process.exit(1);
+    }, 10000);
+    forceExit.unref();
+
     try {
       await closeHttpServer(server);
       console.log("[server] HTTP server closed");
@@ -48,6 +54,7 @@ export const startServer = async (): Promise<Server> => {
       exitCode = 1;
     }
 
+    clearTimeout(forceExit);
     process.exit(exitCode);
   };
 
@@ -57,13 +64,22 @@ export const startServer = async (): Promise<Server> => {
   process.on("SIGTERM", () => {
     void shutdown("SIGTERM");
   });
+  process.on("unhandledRejection", (reason) => {
+    const message = reason instanceof Error ? reason.message : "Unhandled promise rejection";
+    console.error(`[server] Unhandled rejection: ${message}`);
+    void shutdown("unhandledRejection", 1);
+  });
+  process.on("uncaughtException", (error) => {
+    console.error(`[server] Uncaught exception: ${error.message}`);
+    void shutdown("uncaughtException", 1);
+  });
 
   try {
     await connectDatabase();
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unknown database error";
     console.error(`[server] Initial MongoDB connection failed: ${message}`);
-    console.error("[server] API will continue running; /api/v1/health/db will report disconnected.");
+    console.error("[server] API will continue running; /api/v1/ready will report not ready until DB connects.");
   }
 
   return server;

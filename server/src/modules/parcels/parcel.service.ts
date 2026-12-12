@@ -386,12 +386,64 @@ export class ParcelService {
           code: "BRANCH_SCOPE_FORBIDDEN",
         });
       }
-      query.currentBranchId = assertValidObjectId(actor.branchId, "branchId");
+      const branchObjId = assertValidObjectId(actor.branchId, "branchId");
+      // Operational views are server-enforced to the operator's assigned branch.
+      switch (filters.view) {
+        case "at_branch":
+          query.currentBranchId = branchObjId;
+          if (!filters.status) query.status = { $nin: ["delivered", "cancelled"] } as unknown as ParcelStatus;
+          break;
+        case "incoming":
+          query.destinationBranchId = branchObjId;
+          query.currentBranchId = { $ne: branchObjId } as unknown as Types.ObjectId;
+          if (!filters.status) query.status = { $in: ["booked", "received_at_origin", "in_transit"] } as unknown as ParcelStatus;
+          break;
+        case "booked_here":
+          query.originBranchId = branchObjId;
+          break;
+        case "destined_here":
+          query.destinationBranchId = branchObjId;
+          break;
+        default:
+          // Default operator scope: parcels currently at the operator's branch.
+          if (!filters.branchId) query.currentBranchId = branchObjId;
+          break;
+      }
+      // When no view is selected, preserve strict current-branch scoping.
+      if (!filters.view) {
+        query.currentBranchId = branchObjId;
+      }
     } else if (filters.branchId) {
-      query.$or = [
-        { originBranchId: assertValidObjectId(filters.branchId, "branchId") },
-        { currentBranchId: assertValidObjectId(filters.branchId, "branchId") },
-      ];
+      const branchObjId = assertValidObjectId(filters.branchId, "branchId");
+      // Admin may use the same operational views when a branch is selected.
+      switch (filters.view) {
+        case "at_branch":
+          query.currentBranchId = branchObjId;
+          if (!filters.status) query.status = { $nin: ["delivered", "cancelled"] } as unknown as ParcelStatus;
+          break;
+        case "incoming":
+          query.destinationBranchId = branchObjId;
+          query.currentBranchId = { $ne: branchObjId } as unknown as Types.ObjectId;
+          if (!filters.status) query.status = { $in: ["booked", "received_at_origin", "in_transit"] } as unknown as ParcelStatus;
+          break;
+        case "booked_here":
+          query.originBranchId = branchObjId;
+          break;
+        case "destined_here":
+          query.destinationBranchId = branchObjId;
+          break;
+        default:
+          query.$or = [
+            { originBranchId: branchObjId },
+            { currentBranchId: branchObjId },
+          ];
+          break;
+      }
+    } else if (filters.view) {
+      // Admin global view without branch is ambiguous; require branchId.
+      throw new AppError("branchId is required when using a branch view filter", HTTP_STATUS.BAD_REQUEST, {
+        code: "BRANCH_ID_REQUIRED",
+      });
     }
 
     if (filters.status) query.status = filters.status;

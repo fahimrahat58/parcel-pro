@@ -18,6 +18,7 @@ export interface AuthUserProfile {
   isEmailVerified: boolean;
   mustChangePassword: boolean;
   lastLoginAt?: Date;
+  profileImageUrl?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -42,6 +43,9 @@ export const toAuthUserProfile = (user: SafeUserRecord): AuthUserProfile => {
     isEmailVerified: user.isEmailVerified,
     mustChangePassword: user.mustChangePassword,
     ...(user.lastLoginAt ? { lastLoginAt: user.lastLoginAt } : {}),
+    ...((user as SafeUserRecord & { profileImageUrl?: string }).profileImageUrl
+      ? { profileImageUrl: (user as SafeUserRecord & { profileImageUrl?: string }).profileImageUrl }
+      : {}),
     createdAt: user.createdAt,
     updatedAt: user.updatedAt,
   };

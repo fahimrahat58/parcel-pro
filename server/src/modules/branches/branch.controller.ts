@@ -1,4 +1,4 @@
-﻿import type { Request, Response } from "express";
+import type { Request, Response } from "express";
 import { HTTP_STATUS } from "../../constants/http-status";
 import { AppError } from "../../errors/AppError";
 import { sendSuccess } from "../../utils/send-response";
@@ -6,6 +6,7 @@ import { branchService, type BranchActorContext, type SafeBranchRecord } from ".
 import type {
   CreateBranchInput,
   ListBranchesQuery,
+  ListPublicBranchesQuery,
   UpdateBranchInput,
   UpdateBranchStatusInput,
 } from "./branch.validation";
@@ -21,6 +22,16 @@ const toBranchDto = (branch: SafeBranchRecord) => ({
   isActive: branch.isActive,
   createdAt: branch.createdAt,
   updatedAt: branch.updatedAt,
+});
+
+// Public-safe branch DTO: no internal staff/contact/admin metadata beyond service location.
+const toPublicBranchDto = (branch: SafeBranchRecord) => ({
+  id: String(branch._id),
+  name: branch.name,
+  code: branch.code,
+  ...(branch.district !== undefined ? { district: branch.district } : {}),
+  ...(branch.area !== undefined ? { area: branch.area } : {}),
+  ...(branch.address ? { address: branch.address } : {}),
 });
 
 const getActorContext = (req: Request): BranchActorContext => ({
@@ -58,6 +69,30 @@ export const listBranches = async (req: Request, res: Response): Promise<void> =
       meta: result.meta,
     },
     "Branches retrieved",
+    HTTP_STATUS.OK,
+  );
+};
+
+export const listPublicBranches = async (req: Request, res: Response): Promise<void> => {
+  const query = req.query as unknown as ListPublicBranchesQuery;
+  const result = await branchService.list(
+    {
+      isActive: true,
+      ...(query.district ? { district: query.district } : {}),
+      ...(query.search ? { search: query.search } : {}),
+    },
+    {
+      page: query.page,
+      limit: query.limit,
+      sortBy: query.sortBy,
+      sortOrder: query.sortOrder,
+    },
+  );
+
+  sendSuccess(
+    res,
+    { items: result.items.map(toPublicBranchDto), meta: result.meta },
+    "Public branches retrieved",
     HTTP_STATUS.OK,
   );
 };

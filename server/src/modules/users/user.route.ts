@@ -1,4 +1,4 @@
-﻿import { Router } from "express";
+import { Router } from "express";
 import { requireAdmin, requireAuth } from "../../middlewares/auth";
 import { validateRequest } from "../../middlewares/validate-request";
 import { asyncHandler } from "../../utils/asyncHandler";
@@ -7,12 +7,14 @@ import {
   createStaffUser,
   getUserById,
   listUsers,
+  updateOwnProfile,
   updateUserStatus,
 } from "./user.controller";
 import {
   assignOperatorBranchSchema,
   createAdminManagedUserSchema,
   listUsersQuerySchema,
+  updateOwnProfileSchema,
   updateUserStatusSchema,
   userIdParamsSchema,
 } from "./user.validation";
@@ -50,4 +52,13 @@ adminUserRouter.patch(
   "/:id/branch",
   validateRequest({ params: userIdParamsSchema, body: assignOperatorBranchSchema }),
   asyncHandler(assignOperatorBranch),
+);
+
+// Customer self-profile endpoint (mounted separately).
+export const profileRouter = Router();
+profileRouter.patch(
+  "/me/profile",
+  requireAuth,
+  validateRequest({ body: updateOwnProfileSchema }),
+  asyncHandler(updateOwnProfile),
 );

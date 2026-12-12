@@ -287,3 +287,59 @@ After Phase 00 approval:
 2. Start **Phase 01 â€” Project Foundation & Repo Bootstrap**.
 3. Prepare SSLCommerz sandbox credentials and MongoDB replica-set-capable environment in parallel.
 
+
+---
+
+### Phase 08 — Production Readiness & Deployment Preparation
+**Goal:** prepare the existing ParcelPro codebase, configuration, and operational documentation for a real staging/production deployment without changing product scope.
+
+**Status:** IMPLEMENTATION COMPLETE — EXTERNAL DEPLOYMENT/VERIFICATION PENDING (no staging/production deployment or external live-verification claims).
+
+**Phase 07 status preservation (required):** Phase 07 remains IMPLEMENTATION COMPLETE — EXTERNAL VERIFICATION PENDING. Phase 06 “Staging deployment verified” remains an unverified carryover. Do not mark MongoDB replica-set integration, live SSLCommerz sandbox E2E, staging deployment/smoke, or production verification as passed without fresh evidence from the real environment.
+
+**Scope:**
+- Production environment audit: validate required env vars, reject placeholder/insecure production secrets, enforce explicit CORS origins, enforce HTTPS cookie settings in production, keep CSRF/origin protections, and fail safely when SSLCommerz config is incomplete.
+- Backend production readiness: confirm Express/Helmet/CORS/body limits/rate limits/error handling, safe logging (no secrets/tokens/cookies/passwords/payment secrets), health/readiness separation, DB connection/transaction readiness behavior, graceful shutdown, and safe API responses.
+- Frontend production readiness: explicit production NEXT_PUBLIC_API_BASE_URL configuration (no silent localhost fallback in production builds), no server secrets in client env, session/protected-route/error/payment-result behavior, and production build verification.
+- Database/data safety: document replica-set/transaction requirement, index/uniqueness expectations, ObjectId validation, startup/ready checks, and backup/restore/recovery procedures (documentation only; no destructive DB actions).
+- Payment release readiness: document SSLCommerz sandbox-vs-production config, callback/IPN URLs, server-side validation/idempotency/amount-currency verification, reconciliation, and safe failure behavior.
+- Deployment preparation (provider-neutral, evidence-based): frontend/backend deployment runbooks, env/HTTPS/domain/CORS/Mongo/SSLCommerz setup, health checks, deployment order, rollback, and post-deployment smoke tests. No actual deployment.
+
+**Deliverables:**
+- Roadmap Phase 08 entry (this section) with evidence-based status.
+- Confirmed production-readiness fixes (small, scoped): env validation hardening, CORS allowlist handling for multiple explicit origins, production-safe API base URL requirement, request-log query redaction, graceful-shutdown timeout/exception handlers.
+- Updated safe env examples: server/.env.example, client/.env.example.
+- Operational docs: docs/deployment-guide.md, docs/production-environment.md, docs/database-operations.md, docs/payment-release.md, docs/release-checklist.md, docs/rollback-runbook.md.
+- Verification evidence: frontend/server typecheck, lint, tests, builds; production-env validation checks; health/readiness behavior; client bundle secret/localhost scan.
+
+**Dependencies:**
+- Phases 00-07 artifacts and existing codebase.
+- Real staging/production infrastructure, HTTPS domains, MongoDB replica set, SSLCommerz credentials/callback reachability, and authorized operators for external verification/deployment.
+
+**Exclusions / non-goals:**
+- No new product features, no redesign, no Phase 09+.
+- No actual deployment, no commit/push, no destructive git commands.
+- No .env/secret value inspection or modification.
+- No real payment initiation, no production data/tests, no fake credentials.
+- No Docker/containerization introduced (not already part of project; see deployment guide).
+- No claim of staging/production/SSLCommerz sandbox live/Mongo replica-set integration verification without evidence.
+
+**Testable acceptance criteria:**
+- Phase 08 section exists with goal/scope/deliverables/dependencies/exclusions/acceptance criteria/external prerequisites/completion criteria; Phase 00-07 history preserved.
+- Server startup validation fails for missing/invalid critical production config (e.g. placeholder JWT secret, COOKIE_SECURE=false in production, missing SSLCommerz config in production, missing explicit frontend payment result URL, wildcard/invalid CORS origin).
+- CORS/CSRF/origin protections remain explicit and functional; auth cookies remain httpOnly with production-secure settings.
+- /api/v1/health returns liveness OK when process is up; /api/v1/ready returns 503 when DB is unavailable and 200 only when DB is connected.
+- Frontend production build requires explicit NEXT_PUBLIC_API_BASE_URL (no silent localhost fallback in production build/runtime path).
+- Automated checks pass: client tests/typecheck/lint/build; server tests/typecheck/lint/build (or pre-existing failures reported with evidence).
+- Docs provide usable env, deployment, DB backup/restore, payment release, release checklist, rollback, and post-deploy smoke procedures.
+- Report clearly separates implementation-complete items from external prerequisites/pending verification.
+
+**External prerequisites (must be completed by authorized humans/environments):**
+- Provision HTTPS staging/production domains and reverse proxy/load balancer (TRUST_PROXY as needed).
+- Provision MongoDB replica-set deployment and credentials; confirm transaction support.
+- Provide real SSLCommerz sandbox/production credentials and publicly reachable HTTPS callback/IPN endpoints.
+- Provide production secrets (JWT, SMTP as needed, DB URI, allowed origins) via secure secret management.
+- Run authorized replica-set integration tests against mongodb://127.0.0.1:27018/parcelpro_p3g_test?replicaSet=rs0 (or approved staging equivalent) when available.
+- Execute live SSLCommerz sandbox E2E, staging deploy/smoke, and production deploy/smoke.
+
+**Completion criteria:** Phase 08 is implementation-complete only when code/config/docs/checks above are complete and reported honestly; deployment/live external verifications remain pending until executed with evidence.

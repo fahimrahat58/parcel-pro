@@ -25,7 +25,7 @@ export class ReportService {
 
     const parcelMatch: Record<string, unknown> = {};
     if (createdAt) parcelMatch.createdAt = createdAt;
-    // Use origin branch as the operational branch scope for parcel/COD reporting.
+    // Use current branch as the operational branch scope for parcel/COD reporting.
     if (branchObjectId) parcelMatch.currentBranchId = branchObjectId;
 
     const codMatch: Record<string, unknown> = {};
@@ -108,11 +108,11 @@ export class ReportService {
           },
         },
       ]).exec();
-      const payments = { total: 0, paidCount: 0, pendingCount: 0, failedCount: 0, cancelledCount: 0, totalPaidAmount: 0 };
+      const payments = { total: 0, paidCount: 0, pendingCount: 0, failedCount: 0, cancelledCount: 0, totalPaidAmount: 0, pendingAmount: 0 };
       for (const row of payAgg as Array<{ _id: string; count: number; amount: number }>) {
         payments.total += row.count;
         if (row._id === "paid") { payments.paidCount += row.count; payments.totalPaidAmount += row.amount ?? 0; }
-        if (row._id === "pending" || row._id === "initiated" || row._id === "validating") payments.pendingCount += row.count;
+        if (row._id === "pending" || row._id === "initiated" || row._id === "validating") { payments.pendingCount += row.count; payments.pendingAmount += row.amount ?? 0; }
         if (row._id === "failed" || row._id === "expired") payments.failedCount += row.count;
         if (row._id === "cancelled") payments.cancelledCount += row.count;
       }
@@ -128,7 +128,7 @@ export class ReportService {
     const createdAt = createdAtMatch(range);
     const match: Record<string, unknown> = {};
     if (createdAt) match.createdAt = createdAt;
-    if (branchObjectId) match.originBranchId = branchObjectId;
+    if (branchObjectId) match.currentBranchId = branchObjectId;
     if (query.status) match.status = query.status;
     if (query.paymentType) match.paymentType = query.paymentType;
 

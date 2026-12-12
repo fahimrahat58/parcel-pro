@@ -14,6 +14,7 @@ export interface AuthUser {
   isEmailVerified: boolean;
   mustChangePassword: boolean;
   lastLoginAt?: string;
+  profileImageUrl?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -67,6 +68,15 @@ export interface Branch {
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface PublicBranch {
+  id: string;
+  name: string;
+  code: string;
+  district?: string;
+  area?: string;
+  address?: string;
 }
 
 export type AdminUser = AuthUser;
@@ -160,8 +170,11 @@ export interface PublicTracking {
   trackingId: string;
   status: ParcelStatus;
   statusLabel: string;
+  bookingDate: string;
+  estimatedDeliveryDate?: string;
   originBranch?: { name: string; district?: string; area?: string };
   destinationBranch?: { name: string; district?: string; area?: string };
+  currentBranch?: { name: string; district?: string; area?: string };
   timeline: Array<{ type: string; status?: ParcelStatus; statusLabel?: string; occurredAt: string }>;
   updatedAt: string;
 }
@@ -204,7 +217,7 @@ export interface SummaryReport {
   scope: ReportScope;
   parcels: { total: number; byStatus: Record<string, number>; delivered: number; inTransit: number; cancelled: number };
   cod: { totalRecords: number; totalAmountDue: number; totalAmountCollected: number; pendingCount: number; collectedCount: number; pendingAmount: number };
-  payments?: { total: number; paidCount: number; pendingCount: number; failedCount: number; cancelledCount: number; totalPaidAmount: number };
+  payments?: { total: number; paidCount: number; pendingCount: number; failedCount: number; cancelledCount: number; totalPaidAmount: number; pendingAmount: number };
 }
 
 export interface ParcelReport {

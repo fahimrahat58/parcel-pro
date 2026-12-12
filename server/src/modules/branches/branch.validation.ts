@@ -1,4 +1,4 @@
-﻿import { z } from "zod";
+import { z } from "zod";
 import { BRANCH_SORT_FIELDS } from "./branch.constant";
 
 const objectIdSchema = z.string().trim().regex(/^[a-fA-F0-9]{24}$/, "Must be a valid ObjectId");
@@ -61,7 +61,18 @@ export const listBranchesQuerySchema = z.strictObject({
   search: z.string().trim().min(1).max(120).optional(),
 });
 
+// Public directory: active branches only, no isActive toggle exposed.
+export const listPublicBranchesQuerySchema = z.strictObject({
+  page: z.coerce.number().int().min(1).max(10000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(50),
+  sortBy: z.enum(["name", "code", "district", "area", "createdAt"] as const).default("name"),
+  sortOrder: z.enum(["asc", "desc"]).default("asc"),
+  district: z.string().trim().min(1).max(80).optional(),
+  search: z.string().trim().min(1).max(120).optional(),
+});
+
 export type CreateBranchInput = z.infer<typeof createBranchSchema>;
 export type UpdateBranchInput = z.infer<typeof updateBranchSchema>;
 export type UpdateBranchStatusInput = z.infer<typeof updateBranchStatusSchema>;
 export type ListBranchesQuery = z.infer<typeof listBranchesQuerySchema>;
+export type ListPublicBranchesQuery = z.infer<typeof listPublicBranchesQuerySchema>;

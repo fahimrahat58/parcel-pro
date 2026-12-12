@@ -1,4 +1,4 @@
-﻿import type { HydratedDocument, Model, Types } from "mongoose";
+import type { HydratedDocument, Model, Types } from "mongoose";
 import type { AuthProvider, UserRole, UserStatus } from "./user.constant";
 
 export interface IUserGoogleIdentity {
@@ -29,6 +29,7 @@ export interface IUser {
   updatedBy?: Types.ObjectId;
   suspendedAt?: Date;
   deactivatedAt?: Date;
+  profileImageUrl?: string;
   createdAt: Date;
   updatedAt: Date;
 }

@@ -1,6 +1,6 @@
 import { Router } from "express";
 import { requireAuth, requireCustomer } from "../../middlewares/auth";
-import { trackingRateLimiter } from "../../middlewares/rate-limit";
+import { publicRateLimiter, trackingRateLimiter } from "../../middlewares/rate-limit";
 import { validateRequest } from "../../middlewares/validate-request";
 import { asyncHandler } from "../../utils/asyncHandler";
 import {
@@ -38,6 +38,15 @@ parcelTrackingRouter.get(
   trackingRateLimiter,
   validateRequest({ params: trackingIdParamsSchema }),
   asyncHandler(trackParcel),
+);
+
+// Public quote calculator (no auth). Reuses same server-side pricing service. Dedicated limiter reduces abuse.
+export const parcelPublicRouter = Router();
+parcelPublicRouter.post(
+  "/quote",
+  publicRateLimiter,
+  validateRequest({ body: quoteParcelSchema }),
+  asyncHandler(quoteParcel),
 );
 
 export const parcelRouter = Router();

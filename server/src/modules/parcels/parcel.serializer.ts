@@ -110,8 +110,12 @@ export interface PublicTrackingDto {
   trackingId: string;
   status: ParcelStatus;
   statusLabel: string;
+  bookingDate: Date;
+  /** Omitted when no reliable estimate is stored; never fabricated. */
+  estimatedDeliveryDate?: Date;
   originBranch?: { name: string; district?: string; area?: string };
   destinationBranch?: { name: string; district?: string; area?: string };
+  currentBranch?: { name: string; district?: string; area?: string };
   timeline: PublicTrackingEventDto[];
   updatedAt: Date;
 }
@@ -145,13 +149,16 @@ export const toPublicTrackingDto = (
 
   const originBranch = toPublicBranch(parcel.originBranchId);
   const destinationBranch = toPublicBranch(parcel.destinationBranchId);
+  const currentBranch = toPublicBranch(parcel.currentBranchId);
 
   return {
     trackingId: parcel.trackingId,
     status: parcel.status,
     statusLabel: PARCEL_STATUS_LABELS[parcel.status],
+    bookingDate: parcel.createdAt,
     ...(originBranch ? { originBranch } : {}),
     ...(destinationBranch ? { destinationBranch } : {}),
+    ...(currentBranch ? { currentBranch } : {}),
     timeline,
     updatedAt: parcel.updatedAt,
   };

@@ -110,6 +110,7 @@ export interface ParcelListFilters {
   paymentStatus?: ParcelPaymentStatus;
   codStatus?: ParcelCodStatus;
   branchId?: string;
+  view?: "at_branch" | "incoming" | "booked_here" | "destined_here";
   search?: string;
   fromDate?: Date;
   toDate?: Date;

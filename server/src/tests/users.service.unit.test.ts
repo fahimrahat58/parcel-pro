@@ -400,4 +400,46 @@ describe("UserService admin management foundation (P3-H.3.1)", () => {
     const result = await userService.updateAccountStatus(userId, "deactivated");
     expect(result.status).toBe("deactivated");
   });
+
+  it("updateOwnProfile updates only allowed fields for active customer and clears nullable fields", async () => {
+    mockTx();
+    const { User } = await import("../modules/users/user.model");
+    const { userService } = await import("../modules/users/user.service");
+    const userId = new Types.ObjectId();
+    const updated = { _id: userId, name: "New Name", email: "c@example.com", role: "customer", status: "active", authProviders: ["local"], isEmailVerified: true, mustChangePassword: false, createdAt: new Date(), updatedAt: new Date(), tokenVersion: 0 };
+    const exec = vi.fn().mockResolvedValue(updated);
+    const lean = vi.fn().mockReturnValue({ exec });
+    const select = vi.fn().mockReturnValue({ lean });
+    const spy = vi.spyOn(User, "findOneAndUpdate").mockReturnValue({ select } as never);
+
+    const res = await userService.updateOwnProfile(userId, { name: "New Name", phone: "  +8801700000000  ", profileImageUrl: null });
+    expect(spy).toHaveBeenCalled();
+    const filter = spy.mock.calls[0]?.[0] as Record<string, unknown>;
+    const update = spy.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(String(filter._id)).toBe(String(userId));
+    expect(filter.role).toBe("customer");
+    expect(filter.status).toBe("active");
+    expect(update.$set).toMatchObject({ name: "New Name", phone: "+8801700000000" });
+    expect(update.$unset).toMatchObject({ profileImageUrl: 1 });
+    // No privileged fields can be set through this path.
+    expect(JSON.stringify(update)).not.toContain("role");
+    expect(JSON.stringify(update)).not.toContain("status");
+    expect(JSON.stringify(update)).not.toContain("branchId");
+    expect(JSON.stringify(update)).not.toContain("passwordHash");
+    expect(JSON.stringify(update)).not.toContain("tokenVersion");
+    expect((res as unknown as Record<string, unknown>).passwordHash).toBeUndefined();
+  });
+
+  it("updateOwnProfile rejects missing/non-active/non-customer by returning not found", async () => {
+    mockTx();
+    const { User } = await import("../modules/users/user.model");
+    const { userService } = await import("../modules/users/user.service");
+    const exec = vi.fn().mockResolvedValue(null);
+    const lean = vi.fn().mockReturnValue({ exec });
+    const select = vi.fn().mockReturnValue({ lean });
+    vi.spyOn(User, "findOneAndUpdate").mockReturnValue({ select } as never);
+    await expect(userService.updateOwnProfile(new Types.ObjectId(), { name: "X" }))
+      .rejects.toMatchObject({ statusCode: 404, code: "USER_NOT_FOUND" });
+  });
+
 });

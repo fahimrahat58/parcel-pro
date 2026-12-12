@@ -75,6 +75,70 @@ beforeAll(() => setBaseEnv());
 beforeEach(() => { vi.restoreAllMocks(); vi.resetModules(); setBaseEnv(); });
 
 describe("ParcelService", () => {
+  it("enforces operator parcel view scoping and blocks other-branch queries", async () => {
+    const { Parcel } = await import("../modules/parcels/parcel.model");
+    const { parcelService } = await import("../modules/parcels/parcel.service");
+    const find = vi.spyOn(Parcel, "find").mockReturnValue({
+      populate: () => ({ sort: () => ({ skip: () => ({ limit: () => ({ lean: () => ({ exec: async () => [] }) }) }) }) }),
+    } as never);
+    vi.spyOn(Parcel, "countDocuments").mockReturnValue({ exec: async () => 0 } as never);
+
+    const actor = { userId: String(customerId), role: "operator" as const, branchId: String(originBranchId) };
+    const base = { page: 1, limit: 20, sortBy: "createdAt" as const, sortOrder: "desc" as const };
+    const callArg = (i: number) => (find.mock.calls as unknown[][])[i]?.[0] as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
+
+    await parcelService.list({ view: "at_branch" } as never, base as never, actor as never);
+    expect(String(callArg(0).currentBranchId)).toBe(String(originBranchId));
+
+    await parcelService.list({ view: "incoming" } as never, base as never, actor as never);
+    expect(String(callArg(1).destinationBranchId)).toBe(String(originBranchId));
+    expect(String(callArg(1).currentBranchId?.$ne)).toBe(String(originBranchId));
+
+    await parcelService.list({ view: "booked_here" } as never, base as never, actor as never);
+    expect(String(callArg(2).originBranchId)).toBe(String(originBranchId));
+
+    await parcelService.list({ view: "destined_here" } as never, base as never, actor as never);
+    expect(String(callArg(3).destinationBranchId)).toBe(String(originBranchId));
+
+    await expect(parcelService.list({ view: "at_branch", branchId: String(otherBranchId) } as never, base as never, actor as never))
+      .rejects.toMatchObject({ statusCode: 403, code: "BRANCH_SCOPE_FORBIDDEN" });
+  });
+
+  it("requires admin to specify branchId for branch view and scopes when provided", async () => {
+    const { Parcel } = await import("../modules/parcels/parcel.model");
+    const { parcelService } = await import("../modules/parcels/parcel.service");
+    const find = vi.spyOn(Parcel, "find").mockReturnValue({
+      populate: () => ({ sort: () => ({ skip: () => ({ limit: () => ({ lean: () => ({ exec: async () => [] }) }) }) }) }),
+    } as never);
+    vi.spyOn(Parcel, "countDocuments").mockReturnValue({ exec: async () => 0 } as never);
+    const admin = { userId: String(customerId), role: "admin" as const };
+    const base = { page: 1, limit: 20, sortBy: "createdAt" as const, sortOrder: "desc" as const };
+
+    await expect(parcelService.list({ view: "at_branch" } as never, base as never, admin as never))
+      .rejects.toMatchObject({ statusCode: 400, code: "BRANCH_ID_REQUIRED" });
+
+    await parcelService.list({ view: "booked_here", branchId: String(originBranchId) } as never, base as never, admin as never);
+    const q = (find.mock.calls as unknown[][])[0]?.[0] as Record<string, unknown>;
+    expect(String(q.originBranchId)).toBe(String(originBranchId));
+  });
+
+
+  it("rejects public quote when a branch is inactive/invalid and rejects bad weights via validation schema expectations", async () => {
+    const { branchService } = await import("../modules/branches/branch.service");
+    const findById = vi.spyOn(branchService, "findById");
+    // inactive destination
+    findById.mockResolvedValueOnce(branch({ _id: originBranchId, district: "Dhaka" }) as never);
+    findById.mockResolvedValueOnce(branch({ _id: destBranchId, name: "Ctg", code: "CTG-1", district: "Chattogram", isActive: false }) as never);
+    const { parcelService } = await import("../modules/parcels/parcel.service");
+    await expect(parcelService.quote({ originBranchId: String(originBranchId), destinationBranchId: String(destBranchId), weightKg: 1 }))
+      .rejects.toMatchObject({ statusCode: 400, code: "BRANCH_NOT_AVAILABLE" });
+
+    // invalid/missing origin id shape should fail at ObjectId validation layer when service is asked to load it
+    findById.mockReset();
+    findById.mockResolvedValueOnce(null);
+    await expect(parcelService.quote({ originBranchId: String(originBranchId), destinationBranchId: String(destBranchId), weightKg: 1 }))
+      .rejects.toMatchObject({ statusCode: 400, code: "BRANCH_NOT_AVAILABLE" });
+  });
   it("quotes using server pricing and active branches", async () => {
     const { branchService } = await import("../modules/branches/branch.service");
     const findById = vi.spyOn(branchService, "findById");

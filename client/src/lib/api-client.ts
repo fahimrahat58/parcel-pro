@@ -19,7 +19,15 @@ export class ApiClientError extends Error {
 }
 
 export function getApiBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:5000/api/v1").replace(/\/$/, "");
+  const configured = process.env.NEXT_PUBLIC_API_BASE_URL?.trim();
+  if (configured) return configured.replace(/\/$/, "");
+
+  // Development/test convenience fallback. In production builds the API base URL
+  // must be provided explicitly to avoid silently targeting localhost.
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("NEXT_PUBLIC_API_BASE_URL is required in production builds.");
+  }
+  return "http://localhost:5000/api/v1";
 }
 
 export function getCsrfCookieName(): string {

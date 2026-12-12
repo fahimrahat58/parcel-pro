@@ -61,6 +61,7 @@ export const listParcels = async (req: Request, res: Response): Promise<void> =>
       ...(query.paymentStatus ? { paymentStatus: query.paymentStatus } : {}),
       ...(query.codStatus ? { codStatus: query.codStatus } : {}),
       ...(query.branchId ? { branchId: query.branchId } : {}),
+      ...(query.view ? { view: query.view } : {}),
       ...(query.search ? { search: query.search } : {}),
       ...(query.fromDate ? { fromDate: query.fromDate } : {}),
       ...(query.toDate ? { toDate: query.toDate } : {}),

@@ -30,7 +30,8 @@ const notFound = () => new AppError("Payment not found", HTTP_STATUS.NOT_FOUND, 
 const toObjectId = (id: string, label: string) => assertValidObjectId(id, label);
 
 const buildFrontendRedirect = (tranId: string, result: "success" | "fail" | "cancel") => {
-  const base = env.FRONTEND_PAYMENT_RESULT_URL_BASE ?? `${env.CORS_ORIGIN.replace(/\/$/, "")}/dashboard/payments/result`;
+  const primaryOrigin = env.CORS_ORIGIN.split(',').map((o) => o.trim()).filter(Boolean)[0] ?? '';
+  const base = env.FRONTEND_PAYMENT_RESULT_URL_BASE ?? `${primaryOrigin.replace(/\/$/, "")}/dashboard/payments/result`;
   const url = new URL(base);
   url.searchParams.set("tranId", tranId);
   url.searchParams.set("result", result);

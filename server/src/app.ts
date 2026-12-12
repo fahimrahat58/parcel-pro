@@ -1,4 +1,4 @@
-﻿import cors from "cors";
+import cors from "cors";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import express, { type Application, type NextFunction, type Request, type Response } from "express";
@@ -13,7 +13,11 @@ import { requestLogger } from "./middlewares/request-logger";
 import { apiRouter } from "./routes";
 import { openApiSpec } from "./config/swagger";
 
-const REQUEST_BODY_LIMIT = "100kb";
+const REQUEST_BODY_LIMIT = "1mb";
+
+const allowedOrigins = env.CORS_ORIGIN.split(",")
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
 export const createApp = (): Application => {
   const app = express();
@@ -26,7 +30,18 @@ export const createApp = (): Application => {
   app.use(helmet());
   app.use(
     cors({
-      origin: env.CORS_ORIGIN,
+      origin: (origin, callback) => {
+        // Non-browser/server-to-server requests may have no Origin header.
+        if (!origin) {
+          callback(null, true);
+          return;
+        }
+        if (allowedOrigins.includes(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(null, false);
+      },
       credentials: true,
     }),
   );

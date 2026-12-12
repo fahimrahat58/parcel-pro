@@ -109,6 +109,7 @@ const userSchema = new Schema<IUser, UserModel>(
     updatedBy: { type: Schema.Types.ObjectId, ref: "User" },
     suspendedAt: { type: Date },
     deactivatedAt: { type: Date },
+    profileImageUrl: { type: String, trim: true, maxlength: 300000 },
   },
   {
     timestamps: true,

@@ -41,3 +41,10 @@ export const collectCodSchema = z.object({
   amountCollected: z.coerce.number().int("Amount must be a whole BDT amount").positive("Amount must be greater than 0").max(1000000, "Amount is too large"),
 });
 export type CollectCodValues = z.infer<typeof collectCodSchema>;
+
+export const publicQuoteSchema = z.object({
+  originBranchId: z.string().trim().min(1, "Origin branch is required"),
+  destinationBranchId: z.string().trim().min(1, "Destination branch is required"),
+  weightKg: z.coerce.number().positive("Weight must be greater than 0").max(50, "Weight must be 50 kg or less"),
+});
+export type PublicQuoteValues = z.infer<typeof publicQuoteSchema>;

@@ -1,4 +1,4 @@
-﻿import "dotenv/config";
+import "dotenv/config";
 import { z } from "zod";
 
 const emptyToUndefined = (value: unknown) => {
@@ -74,6 +74,12 @@ const envSchema = z.object({
     z.coerce.number().int().positive().default(60000),
   ),
   TRACKING_RATE_LIMIT_MAX: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().default(20)),
+  // Public, unauthenticated endpoints (branch directory / fee calculator). Keep generous for normal browsing.
+  PUBLIC_RATE_LIMIT_WINDOW_MS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().positive().default(900000),
+  ),
+  PUBLIC_RATE_LIMIT_MAX: z.preprocess(emptyToUndefined, z.coerce.number().int().positive().default(60)),
 
   // SSLCommerz (Phase 05)
   SSLCOMMERZ_STORE_ID: z.preprocess(emptyToUndefined, z.string().trim().min(1).optional()),
@@ -93,8 +99,39 @@ const envSchema = z.object({
   FRONTEND_PAYMENT_RESULT_URL_BASE: z.preprocess(emptyToUndefined, z.string().trim().url().optional()),
 });
 
+const isPlaceholderSecret = (value: string): boolean => {
+  const normalized = value.trim().toLowerCase();
+  return (
+    normalized.includes("replace-with") ||
+    normalized.includes("change-me") ||
+    normalized.includes("changeme") ||
+    normalized.includes("example-secret") ||
+    normalized.includes("your-secret") ||
+    normalized === "secret" ||
+    normalized === "password"
+  );
+};
+
 const parsed = envSchema
   .superRefine((value, ctx) => {
+    const corsOrigins = value.CORS_ORIGIN.split(",").map((o) => o.trim()).filter(Boolean);
+    if (corsOrigins.length === 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["CORS_ORIGIN"], message: "CORS_ORIGIN must contain at least one explicit origin" });
+    }
+    for (const origin of corsOrigins) {
+      if (origin === "*") {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["CORS_ORIGIN"], message: "CORS_ORIGIN must not use wildcard '*'; specify explicit allowed origins" });
+      }
+      try {
+        const url = new URL(origin);
+        if (!["http:", "https:"].includes(url.protocol)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["CORS_ORIGIN"], message: `CORS_ORIGIN entry must be an http/https origin: ${origin}` });
+        }
+      } catch {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["CORS_ORIGIN"], message: `CORS_ORIGIN entry must be a valid origin URL: ${origin}` });
+      }
+    }
+
     const smtpConnectionFields = [value.SMTP_HOST, value.SMTP_PORT, value.SMTP_FROM] as const;
     const smtpConnectionConfiguredCount = smtpConnectionFields.filter((v) => v !== undefined).length;
     if (smtpConnectionConfiguredCount > 0 && smtpConnectionConfiguredCount < smtpConnectionFields.length) {
@@ -120,8 +157,38 @@ const parsed = envSchema
     if (configured > 0 && configured < sslFields.length) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["SSLCOMMERZ_STORE_ID"], message: "SSLCOMMERZ_STORE_ID, SSLCOMMERZ_STORE_PASSWORD, SSLCOMMERZ_SUCCESS_URL, SSLCOMMERZ_FAIL_URL, SSLCOMMERZ_CANCEL_URL, and SSLCOMMERZ_IPN_URL must be configured together" });
     }
-    if (value.NODE_ENV === "production" && configured < sslFields.length) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["SSLCOMMERZ_STORE_ID"], message: "SSLCommerz configuration is required in production" });
+
+    if (value.NODE_ENV === "production") {
+      if (isPlaceholderSecret(value.JWT_ACCESS_SECRET)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["JWT_ACCESS_SECRET"], message: "JWT_ACCESS_SECRET must be a strong non-placeholder secret in production" });
+      }
+      if (!value.COOKIE_SECURE) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["COOKIE_SECURE"], message: "COOKIE_SECURE must be true in production (HTTPS required for auth cookies)" });
+      }
+      if (value.COOKIE_SAME_SITE === "none" && !value.COOKIE_SECURE) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["COOKIE_SAME_SITE"], message: "COOKIE_SAME_SITE=none requires COOKIE_SECURE=true" });
+      }
+      if (configured < sslFields.length) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["SSLCOMMERZ_STORE_ID"], message: "SSLCommerz configuration is required in production" });
+      }
+      if (!value.FRONTEND_PAYMENT_RESULT_URL_BASE) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["FRONTEND_PAYMENT_RESULT_URL_BASE"], message: "FRONTEND_PAYMENT_RESULT_URL_BASE must be set explicitly in production" });
+      }
+      for (const origin of corsOrigins) {
+        try {
+          const url = new URL(origin);
+          if (url.protocol !== "https:") {
+            ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["CORS_ORIGIN"], message: `CORS_ORIGIN must use https in production: ${origin}` });
+          }
+        } catch {
+          // handled above
+        }
+      }
+      // SSLCOMMERZ_IS_SANDBOX may be true in staging and false in real production.
+      // Do not hard-fail here; deployment docs require explicit sandbox/production selection.
+      if (!value.TRUST_PROXY) {
+        // Warn-by-policy in docs; not forced because some deployments terminate TLS differently.
+      }
     }
   })
   .safeParse(process.env);

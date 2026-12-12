@@ -3,7 +3,7 @@ import type { ApiSuccessResponse, CodRecord, PaginatedResponse, Parcel, ParcelEv
 import type { BookingValues } from "@/schemas/parcel";
 
 export interface ParcelsQuery {
-  page?: number; limit?: number; search?: string; status?: string; paymentStatus?: string; codStatus?: string; branchId?: string; fromDate?: string; toDate?: string; sortBy?: string; sortOrder?: "asc"|"desc";
+  page?: number; limit?: number; search?: string; status?: string; paymentStatus?: string; codStatus?: string; branchId?: string; view?: string; fromDate?: string; toDate?: string; sortBy?: string; sortOrder?: "asc"|"desc";
 }
 
 function qs(params: Record<string, string | number | boolean | undefined | "">) {

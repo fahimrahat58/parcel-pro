@@ -256,6 +256,52 @@ describe("BranchService (P3-H.1)", () => {
     expect(auditSpy).not.toHaveBeenCalled();
   });
 
+
+  it("public list helper usage: active-only filter + search across name/code/area/district and safe projection", async () => {
+    const { Branch } = await import("../modules/branches/branch.model");
+    const { branchService } = await import("../modules/branches/branch.service");
+
+    const execFind = vi.fn().mockResolvedValue([
+      { _id: new Types.ObjectId(), name: "Dhaka Mirpur", code: "DHK-MIR-01", district: "Dhaka", area: "Mirpur", address: "Mirpur 10", isActive: true },
+    ]);
+    const lean = vi.fn().mockReturnValue({ exec: execFind });
+    const limit = vi.fn().mockReturnValue({ lean });
+    const skip = vi.fn().mockReturnValue({ limit });
+    const sort = vi.fn().mockReturnValue({ skip });
+    const select = vi.fn().mockReturnValue({ sort });
+    const findSpy = vi.spyOn(Branch, "find").mockReturnValue({ select } as never);
+    vi.spyOn(Branch, "countDocuments").mockReturnValue({ exec: vi.fn().mockResolvedValue(1) } as never);
+
+    const result = await branchService.list(
+      { isActive: true, district: "Dhaka", search: "Mir" },
+      { page: 1, limit: 50, sortBy: "name", sortOrder: "asc" },
+    );
+
+    expect(findSpy).toHaveBeenCalledWith(expect.objectContaining({ isActive: true, district: "Dhaka" }));
+    const filterArg = ((findSpy.mock.calls as unknown[][])[0]?.[0] ?? {}) as { $or?: Array<Record<string, unknown>> };
+    expect(filterArg.$or).toEqual([
+      { name: expect.any(RegExp) },
+      { code: expect.any(RegExp) },
+      { district: expect.any(RegExp) },
+      { area: expect.any(RegExp) },
+    ]);
+    // Search builds case-insensitive regex used across name/code/area/district.
+    const ors = filterArg.$or as Array<Record<string, RegExp>>;
+    expect(ors).toHaveLength(4);
+    expect(ors.every((o) => Object.values(o)[0] instanceof RegExp)).toBe(true);
+    expect(ors.every((o) => (Object.values(o)[0] as RegExp).flags.includes("i"))).toBe(true);
+    expect(ors.some((o) => o.name?.test("Dhaka Mirpur"))).toBe(true);
+    expect(ors.some((o) => o.code?.test("DHK-MIR-01"))).toBe(true);
+    expect(ors.some((o) => o.area?.test("Mirpur"))).toBe(true);
+    // district is also included in $or search targets.
+    expect(Object.keys(ors[2] || {})).toContain("district");
+    // Safe projection only.
+    expect(select).toHaveBeenCalledWith(expect.stringContaining("name code address district area phone isActive"));
+    expect(select).toHaveBeenCalledWith(expect.not.stringContaining("passwordHash"));
+    expect(result.items).toHaveLength(1);
+    expect((result.items[0] as unknown as Record<string, unknown>).isActive).toBe(true);
+  });
+
   it("propagates audit write failure (consistent with auditLogService/create call path)", async () => {
     const { Branch } = await import("../modules/branches/branch.model");
     const { auditLogService } = await import("../modules/audit/audit-log.service");

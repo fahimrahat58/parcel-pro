@@ -5,6 +5,7 @@ import {
   listUsersQuerySchema,
   updateUserStatusSchema,
   userIdParamsSchema,
+  updateOwnProfileSchema,
 } from "../modules/users/user.validation";
 
 const validObjectId = "65f1f2f3f4f5f6f7f8f9f0a1";
@@ -112,4 +113,17 @@ describe("user validation (P3-H.3.1)", () => {
 
     expect(listUsersQuerySchema.safeParse({ page: 1, limit: 10, isAdmin: true }).success).toBe(false);
   });
+
+  it("accepts customer profile update for allowed fields only and rejects protected/unknown fields", () => {
+    expect(updateOwnProfileSchema.parse({ name: " Jane ", phone: "+8801700000000" })).toMatchObject({ name: "Jane", phone: "+8801700000000" });
+    expect(updateOwnProfileSchema.parse({ phone: null, profileImageUrl: null }).phone).toBeNull();
+    expect(updateOwnProfileSchema.safeParse({}).success).toBe(false);
+    expect(updateOwnProfileSchema.safeParse({ role: "admin" } as never).success).toBe(false);
+    expect(updateOwnProfileSchema.safeParse({ status: "active" } as never).success).toBe(false);
+    expect(updateOwnProfileSchema.safeParse({ branchId: validBranchId } as never).success).toBe(false);
+    expect(updateOwnProfileSchema.safeParse({ tokenVersion: 2 } as never).success).toBe(false);
+    expect(updateOwnProfileSchema.safeParse({ passwordHash: "x" } as never).success).toBe(false);
+    expect(updateOwnProfileSchema.safeParse({ profileImageUrl: "javascript:alert(1)" } as never).success).toBe(false);
+  });
+
 });

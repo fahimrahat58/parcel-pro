@@ -5,9 +5,8 @@ export const requestLogger = (req: Request, res: Response, next: NextFunction): 
 
   res.on("finish", () => {
     const durationMs = Date.now() - start;
-    console.log(
-      `[http] ${req.method} ${req.originalUrl} ${res.statusCode} ${durationMs}ms`,
-    );
+    const path = req.originalUrl.split("?")[0] || req.path;
+    console.log(`[http] ${req.method} ${path} ${res.statusCode} ${durationMs}ms`);
   });
 
   next();
